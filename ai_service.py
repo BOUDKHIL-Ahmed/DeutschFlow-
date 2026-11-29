@@ -62,6 +62,26 @@ class TranslationEvaluation:
     alternatives: list[str]
 
 
+@dataclass(frozen=True)
+class VocabRelationship:
+    """Domain object representing a recognized relationship between two vocabulary entries."""
+
+    source_id: int
+    target_id: int
+    relation_type: Literal[
+        "word_family",
+        "shared_root",
+        "synonym",
+        "antonym",
+        "collocation",
+        "theme",
+        "grammar",
+        "related",
+    ]
+    reason: str
+    strength: float
+
+
 # ---------------------------------------------------------------------------
 # Structured output schemas
 # ---------------------------------------------------------------------------
@@ -114,6 +134,29 @@ class _EvaluationSchema(BaseModel):
     )
     alternatives: list[str] = Field(
         description="2 to 3 valid, natural alternative German translations."
+    )
+
+
+class _RelationshipItemSchema(BaseModel):
+    source_id: int = Field(description="ID of the first vocabulary item.")
+    target_id: int = Field(description="ID of the second vocabulary item (must differ from source_id).")
+    relation_type: Literal[
+        "word_family",
+        "shared_root",
+        "synonym",
+        "antonym",
+        "collocation",
+        "theme",
+        "grammar",
+        "related",
+    ] = Field(description="Category of linguistic or semantic relationship.")
+    reason: str = Field(description="Short 3-10 word explanation of how the two words connect.")
+    strength: float = Field(ge=0.2, le=1.0, description="Connection strength from 0.2 to 1.0.")
+
+
+class _RelationshipGraphSchema(BaseModel):
+    links: list[_RelationshipItemSchema] = Field(
+        description="List of meaningful relationships between pairs of vocabulary IDs."
     )
 
 
@@ -511,6 +554,66 @@ class AIService:
             natural_expressions=parsed.natural_expressions.strip(),
             alternatives=[alt.strip() for alt in parsed.alternatives if alt.strip()],
         )
+
+    def recognize_word_relationships(
+        self,
+        vocab_items: list[dict],
+    ) -> list[VocabRelationship]:
+        """Use the configured AI provider to recognize semantic, root, and collocation links."""
+        if len(vocab_items) < 2:
+            return []
+
+        compact_items = [
+            {
+                "id": int(v["id"]),
+                "german": v["german"],
+                "english": v["english"],
+                "grammar_info": v.get("grammar_info", ""),
+                "level": v.get("level", ""),
+            }
+            for v in vocab_items[:80]
+        ]
+        valid_ids = {item["id"] for item in compact_items}
+
+        system_prompt = (
+            "You are a German linguistics expert building an Obsidian-style vocabulary knowledge graph. "
+            "Given a list of German vocabulary entries with IDs, identify meaningful connections between pairs: "
+            "word_family (e.g. Urteil / urteilen), shared_root, synonym, antonym, collocation "
+            "(e.g. endgültig + Urteil), theme (shared topic like law, conflict, emotions, work), or grammar. "
+            "Only link genuinely related words; do not force unrelated pairs. Keep reasons concise."
+        )
+        user_prompt = (
+            "Analyze these German vocabulary items and return meaningful links between their IDs:\n"
+            + json.dumps(compact_items, ensure_ascii=False)
+        )
+        parsed = self._execute(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_cls=_RelationshipGraphSchema,
+            temperature=0.2,
+        )
+
+        results: list[VocabRelationship] = []
+        seen_pairs: set[tuple[int, int]] = set()
+        for link in parsed.links:
+            if link.source_id not in valid_ids or link.target_id not in valid_ids:
+                continue
+            if link.source_id == link.target_id:
+                continue
+            pair = (min(link.source_id, link.target_id), max(link.source_id, link.target_id))
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            results.append(
+                VocabRelationship(
+                    source_id=pair[0],
+                    target_id=pair[1],
+                    relation_type=link.relation_type,
+                    reason=link.reason.strip(),
+                    strength=max(0.2, min(1.0, float(link.strength))),
+                )
+            )
+        return results
 
 
 def get_ai_service(

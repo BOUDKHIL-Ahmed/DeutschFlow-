@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import html
+import json
 import os
 import random
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from ai_service import (
     AIServiceError,
@@ -21,16 +23,20 @@ from db import (
     VALID_LEVELS,
     add_vocabulary,
     create_sentence,
+    delete_vocab_link,
     delete_vocabulary,
     get_recent_sentences_for_vocab,
     get_sentence,
+    get_vocab_graph,
     get_vocabulary,
     init_db,
     list_favorite_sentences,
     list_vocabulary,
+    recognize_local_vocab_links,
     save_attempt,
     set_sentence_favorite,
     update_vocabulary,
+    upsert_vocab_link,
 )
 
 # ---------------------------------------------------------------------------
@@ -1013,6 +1019,292 @@ def render_vocabulary_view() -> None:
                 st.rerun()
 
 
+def _build_streamlit_graph_html(graph: dict, mode: str, search_query: str) -> str:
+    payload = json.dumps(
+        {
+            "nodes": graph.get("nodes", []),
+            "edges": graph.get("edges", []),
+            "mode": mode,
+            "query": search_query.strip().lower(),
+        },
+        ensure_ascii=False,
+    )
+    return f"""
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body {{ margin: 0; padding: 0; background: #171B16; font-family: -apple-system, BlinkMacSystemFont, "Inter", sans-serif; color: #F3EFE6; overflow: hidden; }}
+  #wrap {{ position: relative; width: 100%; height: 450px; background: radial-gradient(circle at 50% 45%, #232922 0%, #171B16 100%); border-radius: 16px; border: 1px solid #2E362C; overflow: hidden; }}
+  canvas {{ width: 100%; height: 100%; display: block; cursor: grab; }}
+  canvas:active {{ cursor: grabbing; }}
+  #info {{ position: absolute; top: 12px; left: 12px; max-width: 280px; background: rgba(23, 27, 22, 0.9); border: 1px solid #394436; border-radius: 12px; padding: 10px 12px; font-size: 12px; display: none; backdrop-filter: blur(6px); }}
+  #hint {{ position: absolute; bottom: 10px; left: 12px; font-size: 11px; color: rgba(243, 239, 230, 0.55); pointer-events: none; }}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="info"></div>
+  <div id="hint">Drag nodes · Scroll to zoom · Click a word to inspect connections</div>
+</div>
+<script>
+const DATA = {payload};
+const REL_COLORS = {{
+  word_family: "#7CC47F", shared_root: "#7CC47F", synonym: "#E3B341",
+  antonym: "#F47067", theme: "#6CB6FF", collocation: "#D2A8FF",
+  grammar: "#FF9E64", context: "#8DDB8C", related: "#9AA396"
+}};
+const LVL_COLORS = {{ A2: "#7CC47F", B1: "#E3B341", B2: "#6CB6FF" }};
+const canvas = document.getElementById("c");
+const info = document.getElementById("info");
+const ctx = canvas.getContext("2d");
+
+let camX = 0, camY = 0, zoom = 1, hoveredId = null, selectedId = null, dragId = null, panning = false, px = 0, py = 0, downPos = null;
+const nodes = DATA.nodes.map((n, i) => {{
+  const a = (i / Math.max(1, DATA.nodes.length)) * Math.PI * 2;
+  const r = 90 + (i % 3) * 35;
+  return {{ ...n, x: Math.cos(a) * r, y: Math.sin(a) * r, vx: 0, vy: 0, tx: null, ty: null, fx: null, fy: null, radius: 6 + Math.min(9, (n.degree || 0) * 1.8) }};
+}});
+const nodeMap = new Map(nodes.map(n => [n.id, n]));
+
+function computeTree(rootId) {{
+  if (!nodes.length) return;
+  const adj = new Map(nodes.map(n => [n.id, []]));
+  for (const e of DATA.edges) {{
+    if (adj.has(e.source) && adj.has(e.target)) {{ adj.get(e.source).push(e.target); adj.get(e.target).push(e.source); }}
+  }}
+  const root = (rootId && nodeMap.get(rootId)) || [...nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0))[0];
+  const depth = new Map([[root.id, 0]]);
+  const q = [root.id];
+  while (q.length) {{
+    const cur = q.shift(), d = depth.get(cur);
+    for (const nxt of adj.get(cur) || []) {{
+      if (!depth.has(nxt)) {{ depth.set(nxt, d + 1); q.push(nxt); }}
+    }}
+  }}
+  let maxD = 0; for (const d of depth.values()) maxD = Math.max(maxD, d);
+  for (const n of nodes) if (!depth.has(n.id)) depth.set(n.id, maxD + 1);
+  const tiers = new Map();
+  for (const n of nodes) {{
+    const d = depth.get(n.id);
+    if (!tiers.has(d)) tiers.set(d, []);
+    tiers.get(d).push(n);
+  }}
+  const ts = Math.max(68, Math.min(95, 310 / Math.max(1, tiers.size)));
+  const sy = -((tiers.size - 1) * ts) / 2;
+  for (const [d, grp] of tiers.entries()) {{
+    const y = sy + d * ts;
+    const sp = Math.max(85, Math.min(135, 540 / Math.max(1, grp.length)));
+    const sx = -((grp.length - 1) * sp) / 2;
+    grp.forEach((n, idx) => {{ n.tx = sx + idx * sp; n.ty = y; }});
+  }}
+}}
+if (DATA.mode === "tree") computeTree(null);
+
+function resize() {{
+  const dpr = window.devicePixelRatio || 1;
+  const r = canvas.parentElement.getBoundingClientRect();
+  canvas.width = Math.round(r.width * dpr);
+  canvas.height = Math.round(r.height * dpr);
+}}
+window.addEventListener("resize", resize); resize();
+
+function toWorld(cx, cy) {{
+  const r = canvas.getBoundingClientRect();
+  return {{ x: (cx - r.left - r.width / 2 - camX) / zoom, y: (cy - r.top - r.height / 2 - camY) / zoom }};
+}}
+function hitTest(wx, wy) {{
+  for (let i = nodes.length - 1; i >= 0; i--) {{
+    const n = nodes[i], r = n.radius + 7 / zoom;
+    if ((wx - n.x) ** 2 + (wy - n.y) ** 2 <= r * r) return n;
+  }}
+  return null;
+}}
+function showInfo(id) {{
+  if (id === null) {{ info.style.display = "none"; return; }}
+  const n = nodeMap.get(id); if (!n) return;
+  const links = DATA.edges.filter(e => e.source === id || e.target === id).map(e => {{
+    const other = nodeMap.get(e.source === id ? e.target : e.source);
+    return other ? `<li><b>${{other.german}}</b> <span style="opacity:.7">(${{e.relation_type.replace("_"," ")}})</span>${{e.reason ? " — " + e.reason : ""}}</li>` : "";
+  }}).join("");
+  info.innerHTML = `<div style="font-weight:700;font-size:14px;">${{n.german}} <span style="opacity:.65;font-weight:500;">(${{n.level}})</span></div>
+    <div style="opacity:.85;margin:2px 0 6px;">${{n.english}}</div>
+    ${{links ? `<ul style="margin:0;padding-left:16px;line-height:1.45;">${{links}}</ul>` : `<div style="opacity:.6;">No connections yet.</div>`}}`;
+  info.style.display = "block";
+}}
+
+canvas.addEventListener("pointerdown", e => {{
+  const w = toWorld(e.clientX, e.clientY), hit = hitTest(w.x, w.y);
+  downPos = {{ x: e.clientX, y: e.clientY }};
+  if (hit) {{ dragId = hit.id; hit.fx = w.x; hit.fy = w.y; }}
+  else {{ panning = true; px = e.clientX - camX; py = e.clientY - camY; }}
+}});
+canvas.addEventListener("pointermove", e => {{
+  const w = toWorld(e.clientX, e.clientY);
+  if (dragId !== null) {{ const n = nodeMap.get(dragId); n.x = n.fx = w.x; n.y = n.fy = w.y; return; }}
+  if (panning) {{ camX = e.clientX - px; camY = e.clientY - py; return; }}
+  const hit = hitTest(w.x, w.y); hoveredId = hit ? hit.id : null; canvas.style.cursor = hit ? "pointer" : "grab";
+}});
+function endPtr(e) {{
+  const moved = downPos ? Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) : 99;
+  if (dragId !== null) {{
+    const n = nodeMap.get(dragId); n.fx = n.fy = null;
+    if (moved < 6) {{ selectedId = dragId; if (DATA.mode === "tree") computeTree(selectedId); showInfo(selectedId); }}
+  }} else if (panning && moved < 6) {{ selectedId = null; showInfo(null); }}
+  dragId = null; panning = false; downPos = null;
+}}
+canvas.addEventListener("pointerup", endPtr);
+canvas.addEventListener("wheel", e => {{ e.preventDefault(); zoom = Math.max(0.35, Math.min(2.8, zoom * (e.deltaY < 0 ? 1.1 : 0.9))); }}, {{ passive: false }});
+
+function tick() {{
+  if (DATA.mode === "tree") {{
+    for (const n of nodes) if (n.fx === null && n.tx !== null) {{ n.x += (n.tx - n.x) * 0.14; n.y += (n.ty - n.y) * 0.14; }}
+  }} else {{
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {{
+      const a = nodes[i], b = nodes[j];
+      let dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+      if (d2 < 1) {{ dx = 0.5; dy = 0.5; d2 = 0.5; }}
+      const d = Math.sqrt(d2), f = 2100 / d2, fx = (dx / d) * f, fy = (dy / d) * f;
+      a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy;
+    }}
+    for (const e of DATA.edges) {{
+      const a = nodeMap.get(e.source), b = nodeMap.get(e.target); if (!a || !b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.max(1, Math.hypot(dx, dy));
+      const s = (d - (115 - (e.strength || 0.7) * 28)) * 0.032, fx = (dx / d) * s, fy = (dy / d) * s;
+      a.vx += fx; a.vy += fy; b.vx -= fx; b.vy -= fy;
+    }}
+    for (const n of nodes) {{
+      if (n.fx !== null) {{ n.vx = n.vy = 0; continue; }}
+      n.vx = (n.vx - n.x * 0.008) * 0.82; n.vy = (n.vy - n.y * 0.008) * 0.82;
+      n.x += Math.max(-8, Math.min(8, n.vx)); n.y += Math.max(-8, Math.min(8, n.vy));
+    }}
+  }}
+  const dpr = window.devicePixelRatio || 1, w = canvas.width / dpr, h = canvas.height / dpr;
+  ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
+  if (!nodes.length) {{
+    ctx.fillStyle = "rgba(243,239,230,0.6)"; ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText("Add at least 2 vocabulary words to build your word graph.", w / 2, h / 2);
+    ctx.restore(); requestAnimationFrame(tick); return;
+  }}
+  ctx.translate(w / 2 + camX, h / 2 + camY); ctx.scale(zoom, zoom);
+  const focus = hoveredId ?? selectedId, conn = new Set();
+  if (focus !== null) {{ conn.add(focus); for (const e of DATA.edges) {{ if (e.source === focus) conn.add(e.target); if (e.target === focus) conn.add(e.source); }} }}
+  for (const e of DATA.edges) {{
+    const a = nodeMap.get(e.source), b = nodeMap.get(e.target); if (!a || !b) continue;
+    const hi = focus !== null && (e.source === focus || e.target === focus);
+    ctx.beginPath();
+    if (DATA.mode === "tree") {{ const my = (a.y + b.y) / 2; ctx.moveTo(a.x, a.y); ctx.bezierCurveTo(a.x, my, b.x, my, b.x, b.y); }}
+    else {{ ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }}
+    ctx.strokeStyle = REL_COLORS[e.relation_type] || REL_COLORS.related;
+    ctx.globalAlpha = focus !== null && !hi ? 0.12 : hi ? 0.95 : 0.48;
+    ctx.lineWidth = hi ? 2.4 : 1.3; ctx.stroke();
+  }}
+  ctx.globalAlpha = 1;
+  for (const n of nodes) {{
+    const hitQ = DATA.query && (n.german.toLowerCase().includes(DATA.query) || n.english.toLowerCase().includes(DATA.query));
+    const dim = (focus !== null && !conn.has(n.id)) || (DATA.query && !hitQ && n.id !== selectedId);
+    ctx.globalAlpha = dim ? 0.22 : 1;
+    if (n.id === selectedId || n.id === hoveredId || hitQ) {{
+      ctx.beginPath(); ctx.arc(n.x, n.y, n.radius + 5, 0, Math.PI * 2);
+      ctx.fillStyle = hitQ ? "rgba(227,179,65,0.32)" : "rgba(124,196,127,0.28)"; ctx.fill();
+    }}
+    ctx.beginPath(); ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+    ctx.fillStyle = LVL_COLORS[n.level] || "#9AA396"; ctx.fill();
+    ctx.lineWidth = n.id === selectedId ? 2.5 : 1.2; ctx.strokeStyle = n.id === selectedId ? "#fff" : "#171B16"; ctx.stroke();
+    ctx.font = "500 11.5px sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "rgba(243,239,230,0.92)";
+    ctx.fillText(n.german, n.x, n.y + n.radius + 14);
+  }}
+  ctx.restore();
+  requestAnimationFrame(tick);
+}}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
+"""
+
+
+def render_graph_view() -> None:
+    c1, c2, c3, c4 = st.columns([2.2, 1.1, 1.1, 1.4])
+    with c1:
+        search_q = st.text_input("Find word in graph", placeholder="Search German or English...", key="graph_search")
+    with c2:
+        level_filter = st.selectbox("Level", ["All", *VALID_LEVELS], key="graph_level")
+    with c3:
+        layout_mode = st.selectbox("Layout", ["Graph", "Tree"], key="graph_layout")
+    with c4:
+        st.write("")
+        if st.button("Recognize Words", type="primary", use_container_width=True):
+            local_n = recognize_local_vocab_links()
+            ai_n = 0
+            all_vocab = list_vocabulary()
+            if len(all_vocab) >= 2:
+                try:
+                    service = get_ai_service()
+                    for rel in service.recognize_word_relationships(all_vocab):
+                        upsert_vocab_link(
+                            rel.source_id,
+                            rel.target_id,
+                            relation_type=rel.relation_type,
+                            reason=rel.reason,
+                            strength=rel.strength,
+                            is_auto=True,
+                        )
+                        ai_n += 1
+                except AIServiceError:
+                    pass
+            st.toast(f"Recognized links ({local_n} local, {ai_n} AI)")
+            st.rerun()
+
+    graph = get_vocab_graph(level=level_filter)
+    if not graph["edges"] and len(graph["nodes"]) >= 2:
+        recognize_local_vocab_links()
+        graph = get_vocab_graph(level=level_filter)
+
+    st.caption(f"{len(graph['nodes'])} word(s) · {len(graph['edges'])} connection(s)")
+    components.html(_build_streamlit_graph_html(graph, layout_mode.lower(), search_q), height=460)
+
+    if len(graph["nodes"]) >= 2:
+        with st.expander("Manage word links manually", expanded=False):
+            node_labels = {n["id"]: f"{n['german']} ({n['english']})" for n in graph["nodes"]}
+            ids = list(node_labels.keys())
+            m1, m2, m3 = st.columns([2, 2, 1.4])
+            with m1:
+                src_id = st.selectbox("From word", ids, format_func=lambda i: node_labels[i], key="graph_src")
+            with m2:
+                tgt_id = st.selectbox("To word", ids, index=min(1, len(ids) - 1), format_func=lambda i: node_labels[i], key="graph_tgt")
+            with m3:
+                rel_type = st.selectbox(
+                    "Relation",
+                    ["word_family", "synonym", "theme", "collocation", "grammar", "related"],
+                    key="graph_rel",
+                )
+            reason = st.text_input("Reason (optional)", placeholder="e.g. Same root or theme", key="graph_reason")
+            if st.button("Add Link", key="graph_add_link_btn"):
+                if src_id == tgt_id:
+                    st.warning("Pick two different words to link.")
+                else:
+                    upsert_vocab_link(src_id, tgt_id, relation_type=rel_type, reason=reason or "Manual link", is_auto=False)
+                    st.rerun()
+
+            if graph["edges"]:
+                st.divider()
+                for edge in graph["edges"]:
+                    e_col1, e_col2 = st.columns([4, 1])
+                    with e_col1:
+                        st.caption(
+                            f"**{node_labels.get(edge['source'], edge['source'])}** ↔ "
+                            f"**{node_labels.get(edge['target'], edge['target'])}** · "
+                            f"`{edge['relation_type']}` {('— ' + edge['reason']) if edge['reason'] else ''}"
+                        )
+                    with e_col2:
+                        if st.button("Remove", key=f"del_link_{edge['id']}", use_container_width=True):
+                            delete_vocab_link(edge["id"])
+                            st.rerun()
+
+
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
@@ -1032,7 +1324,7 @@ def main() -> None:
 
     nav = st.segmented_control(
         "Navigation",
-        options=["Practice", "Favorites", "Vocabulary"],
+        options=["Practice", "Favorites", "Vocabulary", "Graph"],
         key="nav_page",
         label_visibility="collapsed",
     )
@@ -1045,6 +1337,8 @@ def main() -> None:
         render_practice_view()
     elif nav == "Favorites":
         render_favorites_view()
+    elif nav == "Graph":
+        render_graph_view()
     else:
         render_vocabulary_view()
 

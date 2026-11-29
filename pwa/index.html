@@ -21,6 +21,7 @@
           <button class="pill-tab active" data-tab="practice">Practice</button>
           <button class="pill-tab" data-tab="favorites">Favorites</button>
           <button class="pill-tab" data-tab="vocabulary">Vocabulary</button>
+          <button class="pill-tab" data-tab="graph">Graph</button>
         </div>
         <button id="btn-settings" class="circle-btn" aria-label="API & Sync Settings" title="Settings">•••</button>
       </div>
@@ -112,6 +113,50 @@
       <p id="vocab-count" class="count-line"></p>
       <div id="vocab-list" class="clean-list"></div>
       <button id="btn-fab-add" class="fab-pill" type="button">+ Add Word</button>
+    </main>
+
+    <!-- GRAPH / TREE VIEW (OBSIDIAN-STYLE) -->
+    <main id="view-graph" class="view hidden">
+      <div class="graph-toolbar">
+        <div class="search-wrap" style="margin-bottom:0; flex:1;">
+          <span class="search-icon">⌕</span>
+          <input id="graph-search" class="pill-search" type="search" placeholder="Find word in graph..." />
+        </div>
+        <div class="graph-mode-toggle" role="group" aria-label="Layout mode">
+          <button id="btn-mode-graph" class="chip active" type="button">Graph</button>
+          <button id="btn-mode-tree" class="chip" type="button">Tree</button>
+        </div>
+      </div>
+
+      <div class="graph-actions-row">
+        <div class="chip-row" id="graph-level-chips" style="margin-bottom:0;">
+          <button class="chip active" data-level="All">All</button>
+          <button class="chip" data-level="A2">A2</button>
+          <button class="chip" data-level="B1">B1</button>
+          <button class="chip" data-level="B2">B2</button>
+        </div>
+        <div class="graph-btn-group">
+          <button id="btn-recognize-graph" class="btn-primary-pill small-pill" type="button">Recognize Words</button>
+          <button id="btn-reset-graph" class="btn-soft-pill small-pill" type="button">Reset</button>
+        </div>
+      </div>
+
+      <p id="graph-stats" class="count-line"></p>
+
+      <div class="graph-stage" id="graph-stage">
+        <canvas id="graph-canvas"></canvas>
+        <div class="graph-overlay-hint">Drag nodes · Scroll/pinch to zoom · Tap a word to inspect</div>
+      </div>
+
+      <div class="graph-legend">
+        <span class="legend-item"><i class="dot dot-family"></i>Word family</span>
+        <span class="legend-item"><i class="dot dot-synonym"></i>Synonym</span>
+        <span class="legend-item"><i class="dot dot-theme"></i>Theme</span>
+        <span class="legend-item"><i class="dot dot-collocation"></i>Collocation</span>
+        <span class="legend-item"><i class="dot dot-grammar"></i>Grammar</span>
+      </div>
+
+      <section id="graph-node-detail" class="card graph-detail-card hidden"></section>
     </main>
   </div>
 

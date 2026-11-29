@@ -67,12 +67,13 @@ html, body {
   background: transparent;
   color: var(--text-muted);
   font-family: var(--sans);
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 600;
-  padding: 8px 15px;
+  padding: 7px 12px;
   border-radius: 999px;
   cursor: pointer;
   transition: all 0.16s ease;
+  white-space: nowrap;
 }
 
 .pill-tab.active {
@@ -523,4 +524,142 @@ details.drawer summary {
   font-weight: 600;
   z-index: 60;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+
+/* Obsidian-style Knowledge Graph & Tree View */
+.graph-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.graph-mode-toggle {
+  display: inline-flex;
+  background: var(--surface-muted);
+  padding: 3px;
+  border-radius: 999px;
+  gap: 2px;
+}
+
+.graph-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.graph-btn-group {
+  display: flex;
+  gap: 6px;
+}
+
+.small-pill {
+  padding: 7px 13px !important;
+  font-size: 0.8rem !important;
+}
+
+.graph-stage {
+  position: relative;
+  width: 100%;
+  height: 410px;
+  background: radial-gradient(circle at 50% 45%, #232922 0%, #171B16 100%);
+  border: 1px solid #2E362C;
+  border-radius: 20px;
+  overflow: hidden;
+  touch-action: none;
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.35);
+}
+
+#graph-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+#graph-canvas:active {
+  cursor: grabbing;
+}
+
+.graph-overlay-hint {
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  font-size: 0.72rem;
+  color: rgba(235, 232, 222, 0.55);
+  pointer-events: none;
+  user-select: none;
+}
+
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 10px 4px 12px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot-family { background: #7CC47F; }
+.dot-synonym { background: #E3B341; }
+.dot-theme { background: #6CB6FF; }
+.dot-collocation { background: #D2A8FF; }
+.dot-grammar { background: #FF9E64; }
+
+.graph-detail-card {
+  margin-top: 8px;
+}
+
+.graph-neighbor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.graph-neighbor-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.graph-neighbor-btn {
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+  flex: 1;
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+.graph-link-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }

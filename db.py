@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -60,6 +61,22 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE INDEX IF NOT EXISTS idx_sentences_vocab_id ON sentences(vocab_id);
 CREATE INDEX IF NOT EXISTS idx_sentences_favorite ON sentences(is_favorite);
 CREATE INDEX IF NOT EXISTS idx_attempts_sentence_id ON attempts(sentence_id);
+
+CREATE TABLE IF NOT EXISTS vocab_links (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_vocab_id INTEGER NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+    target_vocab_id INTEGER NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+    relation_type   TEXT NOT NULL DEFAULT 'related',
+    reason          TEXT NOT NULL DEFAULT '',
+    strength        REAL NOT NULL DEFAULT 0.7,
+    is_auto         INTEGER NOT NULL DEFAULT 1,
+    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+    CHECK (source_vocab_id < target_vocab_id),
+    UNIQUE (source_vocab_id, target_vocab_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_vocab_links_source ON vocab_links(source_vocab_id);
+CREATE INDEX IF NOT EXISTS idx_vocab_links_target ON vocab_links(target_vocab_id);
 """
 
 
@@ -486,3 +503,295 @@ def get_latest_attempt_for_sentence(
     """Return the most recent attempt for a sentence, if any."""
     attempts = list_attempts_for_sentence(sentence_id, db_path=db_path)
     return attempts[0] if attempts else None
+
+
+# ---------------------------------------------------------------------------
+# Vocabulary Knowledge Graph & Local Word Recognizer
+# ---------------------------------------------------------------------------
+
+VALID_RELATION_TYPES = (
+    "word_family",
+    "shared_root",
+    "synonym",
+    "antonym",
+    "collocation",
+    "theme",
+    "grammar",
+    "context",
+    "related",
+)
+
+_GERMAN_ARTICLES = {"der", "die", "das", "ein", "eine", "einen", "einem", "einer", "sich", "jdn", "etw"}
+_GERMAN_PREFIXES = (
+    "gegen", "unter", "durch", "über", "ueber", "nach", "vor", "aus", "auf",
+    "bei", "ein", "mit", "ent", "ver", "zer", "emp", "ab", "an", "be", "er",
+    "ge", "um", "un", "zu",
+)
+_GERMAN_SUFFIXES = (
+    "schaft", "keiten", "heiten", "ungen", "lich", "isch", "keit", "heit",
+    "ung", "bar", "los", "sam", "ern", "eln", "ten", "ig", "en", "er", "es",
+    "te", "st", "e", "n", "s",
+)
+_ENGLISH_STOPWORDS = {
+    "that", "with", "from", "this", "have", "been", "were", "will", "would",
+    "could", "should", "about", "into", "over", "after", "before", "someone",
+    "something", "make", "take", "give", "very", "more", "most", "some", "such",
+    "than", "then", "them", "they", "what", "when", "where", "which", "while",
+    "your", "their", "there", "also", "only", "just",
+}
+_GRAMMAR_MARKERS = (
+    "reflexive", "separable", "inseparable", "akkusativ", "akk", "dativ", "dat",
+    "genitiv", "gen", "konjunktiv", "modal", "passive", "passiv", "partizip",
+    "preposition", "präposition", "adjective", "adjektiv", "noun", "nomen", "verb",
+)
+
+
+def _normalize_german(text: str) -> str:
+    return (
+        text.lower()
+        .replace("ä", "ae")
+        .replace("ö", "oe")
+        .replace("ü", "ue")
+        .replace("ß", "ss")
+    )
+
+
+def _extract_german_stems(text: str) -> set[str]:
+    """Extract normalized German stems/roots from a word or expression."""
+    tokens = re.findall(r"[a-zA-ZäöüÄÖÜß]{3,}", text.lower())
+    stems: set[str] = set()
+    for tok in tokens:
+        if tok in _GERMAN_ARTICLES:
+            continue
+        forms = {tok, _normalize_german(tok)}
+        for form in list(forms):
+            stems.add(form)
+            stripped = form
+            for pref in _GERMAN_PREFIXES:
+                if stripped.startswith(pref) and len(stripped) - len(pref) >= 4:
+                    forms.add(stripped[len(pref):])
+            for candidate in list(forms):
+                for suff in _GERMAN_SUFFIXES:
+                    if candidate.endswith(suff) and len(candidate) - len(suff) >= 4:
+                        stems.add(candidate[: -len(suff)])
+                if len(candidate) >= 4:
+                    stems.add(candidate)
+    return {s for s in stems if len(s) >= 4}
+
+
+def _extract_english_keywords(text: str) -> set[str]:
+    tokens = re.findall(r"[a-zA-Z]{4,}", text.lower())
+    return {t for t in tokens if t not in _ENGLISH_STOPWORDS}
+
+
+def _extract_grammar_tags(text: str) -> set[str]:
+    lowered = text.lower()
+    tags: set[str] = set()
+    for marker in _GRAMMAR_MARKERS:
+        if re.search(rf"\b{re.escape(marker)}\b", lowered):
+            if marker == "akk":
+                tags.add("akkusativ")
+            elif marker == "dat":
+                tags.add("dativ")
+            elif marker == "gen":
+                tags.add("genitiv")
+            else:
+                tags.add(marker)
+    return tags
+
+
+def upsert_vocab_link(
+    source_vocab_id: int,
+    target_vocab_id: int,
+    relation_type: str = "related",
+    reason: str = "",
+    strength: float = 0.7,
+    is_auto: bool = True,
+    db_path: Path | str | None = None,
+) -> int:
+    """Create or update an undirected link between two vocabulary items."""
+    if source_vocab_id == target_vocab_id:
+        raise ValueError("Cannot link a vocabulary word to itself.")
+    a, b = (min(source_vocab_id, target_vocab_id), max(source_vocab_id, target_vocab_id))
+    rel = relation_type.strip().lower().replace(" ", "_")
+    if rel not in VALID_RELATION_TYPES:
+        rel = "related"
+    bounded_strength = max(0.1, min(1.0, float(strength)))
+    cleaned_reason = reason.strip()
+
+    with get_connection(db_path) as conn:
+        existing = conn.execute(
+            "SELECT id, is_auto FROM vocab_links WHERE source_vocab_id = ? AND target_vocab_id = ?",
+            (a, b),
+        ).fetchone()
+        if existing:
+            if not existing["is_auto"] and is_auto:
+                return int(existing["id"])
+            conn.execute(
+                """
+                UPDATE vocab_links
+                SET relation_type = ?, reason = ?, strength = ?, is_auto = ?
+                WHERE id = ?
+                """,
+                (rel, cleaned_reason, bounded_strength, 1 if is_auto else 0, existing["id"]),
+            )
+            return int(existing["id"])
+
+        cursor = conn.execute(
+            """
+            INSERT INTO vocab_links (
+                source_vocab_id, target_vocab_id, relation_type, reason, strength, is_auto
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (a, b, rel, cleaned_reason, bounded_strength, 1 if is_auto else 0),
+        )
+        return int(cursor.lastrowid)
+
+
+def delete_vocab_link(link_id: int, db_path: Path | str | None = None) -> bool:
+    """Delete a vocabulary link by id."""
+    with get_connection(db_path) as conn:
+        cursor = conn.execute("DELETE FROM vocab_links WHERE id = ?", (link_id,))
+        return cursor.rowcount > 0
+
+
+def get_vocab_graph(level: str = "All", db_path: Path | str | None = None) -> dict:
+    """Return nodes and edges for the Obsidian-style vocabulary knowledge graph."""
+    nodes = list_vocabulary(level=level, db_path=db_path)
+    node_ids = {n["id"] for n in nodes}
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, source_vocab_id, target_vocab_id, relation_type, reason, strength, is_auto, created_at
+            FROM vocab_links
+            ORDER BY strength DESC, id ASC
+            """
+        ).fetchall()
+
+    edges: list[dict] = []
+    degree_map: dict[int, int] = {nid: 0 for nid in node_ids}
+    for row in rows:
+        src = int(row["source_vocab_id"])
+        tgt = int(row["target_vocab_id"])
+        if src in node_ids and tgt in node_ids:
+            degree_map[src] = degree_map.get(src, 0) + 1
+            degree_map[tgt] = degree_map.get(tgt, 0) + 1
+            edges.append(
+                {
+                    "id": int(row["id"]),
+                    "source": src,
+                    "target": tgt,
+                    "relation_type": row["relation_type"],
+                    "reason": row["reason"],
+                    "strength": float(row["strength"]),
+                    "is_auto": bool(row["is_auto"]),
+                    "created_at": row["created_at"],
+                }
+            )
+
+    for node in nodes:
+        node["degree"] = degree_map.get(node["id"], 0)
+
+    return {"nodes": nodes, "edges": edges}
+
+
+def recognize_local_vocab_links(db_path: Path | str | None = None) -> int:
+    """Deterministically recognize related vocabulary words by roots, compounds, meanings, grammar, and sentences.
+
+    Returns the number of links created or updated.
+    """
+    vocab_items = list_vocabulary(db_path=db_path)
+    if len(vocab_items) < 2:
+        return 0
+
+    with get_connection(db_path) as conn:
+        sentence_rows = conn.execute(
+            "SELECT vocab_id, reference_german, context_tag FROM sentences"
+        ).fetchall()
+
+    sentences_by_vocab: dict[int, list[str]] = {}
+    for row in sentence_rows:
+        sentences_by_vocab.setdefault(int(row["vocab_id"]), []).append(
+            f"{row['reference_german']} {row['context_tag']}".lower()
+        )
+
+    features: dict[int, dict] = {}
+    for item in vocab_items:
+        vid = int(item["id"])
+        stems = _extract_german_stems(item["german"])
+        eng_kw = _extract_english_keywords(item["english"])
+        gram_tags = _extract_grammar_tags(item["grammar_info"])
+        note_text = f"{item['notes']} {item['grammar_info']} {' '.join(sentences_by_vocab.get(vid, []))}".lower()
+        features[vid] = {
+            "item": item,
+            "stems": stems,
+            "english": eng_kw,
+            "grammar": gram_tags,
+            "context_blob": note_text,
+            "core_tokens": {
+                t for t in re.findall(r"[a-zA-ZäöüÄÖÜß]{4,}", item["german"].lower())
+                if t not in _GERMAN_ARTICLES
+            },
+        }
+
+    linked_count = 0
+    ids = [int(v["id"]) for v in vocab_items]
+    for i in range(len(ids)):
+        for j in range(i + 1, len(ids)):
+            a_id, b_id = ids[i], ids[j]
+            fa, fb = features[a_id], features[b_id]
+
+            shared_stems = fa["stems"] & fb["stems"]
+            compound_match = any(
+                (len(ta) >= 4 and len(tb) >= 4 and (ta in tb or tb in ta))
+                for ta in fa["core_tokens"]
+                for tb in fb["core_tokens"]
+            )
+            shared_eng = fa["english"] & fb["english"]
+            shared_gram = fa["grammar"] & fb["grammar"]
+            context_cross = any(t in fb["context_blob"] for t in fa["core_tokens"]) or any(
+                t in fa["context_blob"] for t in fb["core_tokens"]
+            )
+
+            rel_type = None
+            reason = ""
+            strength = 0.6
+
+            if shared_stems or compound_match:
+                rel_type = "word_family"
+                sample = sorted(shared_stems)[:3]
+                reason = (
+                    f"Shared German root: {', '.join(sample)}"
+                    if sample
+                    else "Related German compound / stem"
+                )
+                strength = 0.92
+            elif shared_eng:
+                rel_type = "synonym"
+                reason = f"Shared meaning: {', '.join(sorted(shared_eng)[:3])}"
+                strength = 0.8
+            elif context_cross:
+                rel_type = "context"
+                reason = "Co-occurs in notes or practice sentences"
+                strength = 0.72
+            elif shared_gram:
+                rel_type = "grammar"
+                reason = f"Shared grammar: {', '.join(sorted(shared_gram)[:3])}"
+                strength = 0.58
+
+            if rel_type:
+                upsert_vocab_link(
+                    a_id,
+                    b_id,
+                    relation_type=rel_type,
+                    reason=reason,
+                    strength=strength,
+                    is_auto=True,
+                    db_path=db_path,
+                )
+                linked_count += 1
+
+    return linked_count
+

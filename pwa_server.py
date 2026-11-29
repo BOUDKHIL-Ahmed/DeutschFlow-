@@ -85,6 +85,7 @@ async def api_create_vocab(request: Request) -> JSONResponse:
             str(data.get("notes", "")),
             db_path,
         )
+        await run_in_threadpool(db.recognize_local_vocab_links, db_path)
         item = await run_in_threadpool(db.get_vocabulary, vocab_id, db_path)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -272,6 +273,96 @@ async def api_list_favorites(request: Request) -> JSONResponse:
     return JSONResponse({"items": items})
 
 
+async def api_get_graph(request: Request) -> JSONResponse:
+    level = request.query_params.get("level", "All")
+    db_path = _get_db_path(request)
+    try:
+        graph = await run_in_threadpool(db.get_vocab_graph, level, db_path)
+        if not graph["edges"] and len(graph["nodes"]) >= 2:
+            await run_in_threadpool(db.recognize_local_vocab_links, db_path)
+            graph = await run_in_threadpool(db.get_vocab_graph, level, db_path)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse(graph)
+
+
+async def api_recognize_graph(request: Request) -> JSONResponse:
+    data = await _parse_json(request)
+    mode = str(data.get("mode", "auto")).lower()
+    db_path = _get_db_path(request)
+
+    local_count = await run_in_threadpool(db.recognize_local_vocab_links, db_path)
+    ai_count = 0
+    provider_used = ""
+    ai_warning = ""
+
+    if mode in ("auto", "ai"):
+        vocab_items = await run_in_threadpool(db.list_vocabulary, "", "All", db_path)
+        if len(vocab_items) >= 2:
+            try:
+                service = ai_service.get_ai_service()
+                ai_links = await run_in_threadpool(service.recognize_word_relationships, vocab_items)
+                for rel in ai_links:
+                    await run_in_threadpool(
+                        db.upsert_vocab_link,
+                        rel.source_id,
+                        rel.target_id,
+                        rel.relation_type,
+                        rel.reason,
+                        rel.strength,
+                        True,
+                        db_path,
+                    )
+                    ai_count += 1
+                provider_used = service.last_provider_used
+            except ai_service.AIServiceError as exc:
+                if mode == "ai":
+                    return JSONResponse({"error": str(exc)}, status_code=503)
+                ai_warning = str(exc)
+
+    graph = await run_in_threadpool(db.get_vocab_graph, "All", db_path)
+    return JSONResponse(
+        {
+            "graph": graph,
+            "local_links": local_count,
+            "ai_links": ai_count,
+            "provider": provider_used,
+            "warning": ai_warning,
+        }
+    )
+
+
+async def api_create_graph_link(request: Request) -> JSONResponse:
+    data = await _parse_json(request)
+    db_path = _get_db_path(request)
+    try:
+        source_id = int(data.get("source_id", 0))
+        target_id = int(data.get("target_id", 0))
+        link_id = await run_in_threadpool(
+            db.upsert_vocab_link,
+            source_id,
+            target_id,
+            str(data.get("relation_type", "related")),
+            str(data.get("reason", "Manual link")),
+            float(data.get("strength", 0.85)),
+            False,
+            db_path,
+        )
+    except (TypeError, ValueError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    graph = await run_in_threadpool(db.get_vocab_graph, "All", db_path)
+    return JSONResponse({"link_id": link_id, "graph": graph}, status_code=201)
+
+
+async def api_delete_graph_link(request: Request) -> JSONResponse:
+    link_id = int(request.path_params["link_id"])
+    db_path = _get_db_path(request)
+    deleted = await run_in_threadpool(db.delete_vocab_link, link_id, db_path)
+    if not deleted:
+        return JSONResponse({"error": "Link not found."}, status_code=404)
+    return JSONResponse({"deleted": True, "link_id": link_id})
+
+
 async def api_get_settings(request: Request) -> JSONResponse:
     groq_key = (os.getenv("GROQ_API_KEY") or "").strip()
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
@@ -343,6 +434,10 @@ def create_app(db_path: Path | str | None = None, env_path: Path | None = None) 
         Route("/api/sentences/{sentence_id:int}", api_get_sentence, methods=["GET"]),
         Route("/api/sentences/{sentence_id:int}/favorite", api_toggle_favorite, methods=["POST"]),
         Route("/api/favorites", api_list_favorites, methods=["GET"]),
+        Route("/api/graph", api_get_graph, methods=["GET"]),
+        Route("/api/graph/recognize", api_recognize_graph, methods=["POST"]),
+        Route("/api/graph/links", api_create_graph_link, methods=["POST"]),
+        Route("/api/graph/links/{link_id:int}", api_delete_graph_link, methods=["DELETE"]),
         Route("/api/settings", api_get_settings, methods=["GET"]),
         Route("/api/settings", api_update_settings, methods=["POST"]),
         Mount("/static", app=StaticFiles(directory=str(PWA_DIR)), name="static"),

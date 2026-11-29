@@ -67,6 +67,22 @@ class _FakeModels:
                 text="",
             )
 
+        if schema is ai_service._RelationshipGraphSchema:
+            return SimpleNamespace(
+                parsed=ai_service._RelationshipGraphSchema(
+                    links=[
+                        ai_service._RelationshipItemSchema(
+                            source_id=1,
+                            target_id=2,
+                            relation_type="word_family",
+                            reason="Shared German root",
+                            strength=0.95,
+                        )
+                    ]
+                ),
+                text="",
+            )
+
         raise AssertionError(f"Unexpected response_schema: {schema}")
 
 
@@ -427,6 +443,44 @@ class DeutschFlowWorkflowTests(unittest.TestCase):
             repractice = client.get(f"/api/sentences/{sentence['id']}")
             self.assertEqual(repractice.status_code, 200)
             self.assertNotIn("reference_german", repractice.json()["sentence"])
+
+    def test_vocab_graph_and_word_recognizer(self) -> None:
+        v1 = db.add_vocabulary("Das Urteil", "Verdict", "", "B1", db_path=self.db_path)
+        v2 = db.add_vocabulary("urteilen", "to judge", "", "B1", db_path=self.db_path)
+        v3 = db.add_vocabulary("endgültig", "final", "", "B1", db_path=self.db_path)
+
+        linked = db.recognize_local_vocab_links(db_path=self.db_path)
+        self.assertGreaterEqual(linked, 1)
+
+        graph = db.get_vocab_graph(db_path=self.db_path)
+        self.assertEqual(len(graph["nodes"]), 3)
+        pairs = {(e["source"], e["target"]) for e in graph["edges"]}
+        self.assertIn((min(v1, v2), max(v1, v2)), pairs)
+
+        manual_id = db.upsert_vocab_link(
+            v1,
+            v3,
+            relation_type="collocation",
+            reason="endgültiges Urteil",
+            is_auto=False,
+            db_path=self.db_path,
+        )
+        self.assertTrue(db.delete_vocab_link(manual_id, db_path=self.db_path))
+
+        with patch.object(ai_service.genai, "Client", _FakeGenAIClient), patch.dict(
+            os.environ,
+            {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key", "GROQ_API_KEY": ""},
+            clear=False,
+        ):
+            service = ai_service.get_ai_service()
+            ai_links = service.recognize_word_relationships(db.list_vocabulary(db_path=self.db_path))
+            self.assertGreaterEqual(len(ai_links), 1)
+
+        pwa_app = pwa_server.create_app(db_path=self.db_path)
+        route_paths = {getattr(r, "path", "") for r in pwa_app.routes}
+        self.assertIn("/api/graph", route_paths)
+        self.assertIn("/api/graph/recognize", route_paths)
+        self.assertIn("/api/graph/links", route_paths)
 
 
 

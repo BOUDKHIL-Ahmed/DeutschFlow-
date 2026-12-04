@@ -481,6 +481,23 @@ class DeutschFlowWorkflowTests(unittest.TestCase):
         self.assertIn("/api/graph", route_paths)
         self.assertIn("/api/graph/recognize", route_paths)
         self.assertIn("/api/graph/links", route_paths)
+        self.assertIn("/api/tts", route_paths)
+
+    def test_tts_service_fallback_and_mocked_synthesis(self) -> None:
+        import tts_service
+
+        self.assertEqual(tts_service.VOICES["female"], "de-DE-KatjaNeural")
+        self.assertEqual(tts_service.VOICES["male"], "de-DE-ConradNeural")
+        coro = tts_service.synthesize("")
+        try:
+            coro.send(None)
+        except StopIteration as stop:
+            self.assertEqual(stop.value, b"")
+
+        with patch.object(tts_service, "edge_tts", None):
+            coro_err = tts_service.synthesize("Das Urteil ist endgültig.")
+            with self.assertRaises(tts_service.TTSServiceError):
+                coro_err.send(None)
 
 
 

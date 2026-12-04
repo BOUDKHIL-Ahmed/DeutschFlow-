@@ -1,4 +1,4 @@
-const CACHE_NAME = "deutschflow-pwa-v2";
+const CACHE_NAME = "deutschflow-pwa-v3";
 const SHELL_ASSETS = [
   "/",
   "/manifest.json",

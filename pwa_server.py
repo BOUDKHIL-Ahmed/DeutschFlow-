@@ -20,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 
 import ai_service
 import db
+import tts_service
 
 PWA_DIR = Path(__file__).resolve().parent / "pwa"
 
@@ -59,6 +60,16 @@ async def _parse_json(request: Request) -> dict:
 
 async def api_health(request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "app": "DeutschFlow PWA"})
+
+
+async def api_dashboard(request: Request) -> JSONResponse:
+    db_path = _get_db_path(request)
+    try:
+        daily_goal = int(request.query_params.get("daily_goal", "10"))
+    except ValueError:
+        daily_goal = 10
+    stats = await run_in_threadpool(db.get_learning_stats, daily_goal, db_path)
+    return JSONResponse(stats)
 
 
 async def api_list_vocab(request: Request) -> JSONResponse:
@@ -273,6 +284,196 @@ async def api_list_favorites(request: Request) -> JSONResponse:
     return JSONResponse({"items": items})
 
 
+async def api_list_personal_sentences(request: Request) -> JSONResponse:
+    search = request.query_params.get("search", "")
+    level = request.query_params.get("level", "All")
+    source_type = request.query_params.get("source", "All")
+    favorites_only = request.query_params.get("favorites_only", "").lower() in ("1", "true", "yes")
+    sort_order = request.query_params.get("sort", "newest").lower()
+    db_path = _get_db_path(request)
+    try:
+        items = await run_in_threadpool(
+            db.list_personal_sentences,
+            search,
+            level,
+            source_type,
+            favorites_only,
+            sort_order,
+            db_path,
+        )
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"items": items})
+
+
+async def api_create_personal_sentence(request: Request) -> JSONResponse:
+    data = await _parse_json(request)
+    db_path = _get_db_path(request)
+    try:
+        sentence_id = await run_in_threadpool(
+            db.add_personal_sentence,
+            str(data.get("german_text", "")),
+            str(data.get("english_translation", "")),
+            str(data.get("source_type", "Other")),
+            str(data.get("source_url", "")),
+            str(data.get("level", "Unknown")),
+            str(data.get("notes", "")),
+            bool(data.get("is_favorite", False)),
+            db_path,
+        )
+        item = await run_in_threadpool(db.get_personal_sentence, sentence_id, db_path)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"item": item}, status_code=201)
+
+
+async def api_update_personal_sentence(request: Request) -> JSONResponse:
+    sentence_id = int(request.path_params["sentence_id"])
+    data = await _parse_json(request)
+    db_path = _get_db_path(request)
+    is_fav_val = data["is_favorite"] if "is_favorite" in data else None
+    try:
+        updated = await run_in_threadpool(
+            db.update_personal_sentence,
+            sentence_id,
+            str(data.get("german_text", "")),
+            str(data.get("english_translation", "")),
+            str(data.get("source_type", "Other")),
+            str(data.get("source_url", "")),
+            str(data.get("level", "Unknown")),
+            str(data.get("notes", "")),
+            bool(is_fav_val) if is_fav_val is not None else None,
+            db_path,
+        )
+        if not updated:
+            return JSONResponse({"error": "Saved sentence not found."}, status_code=404)
+        item = await run_in_threadpool(db.get_personal_sentence, sentence_id, db_path)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"item": item})
+
+
+async def api_delete_personal_sentence(request: Request) -> JSONResponse:
+    sentence_id = int(request.path_params["sentence_id"])
+    db_path = _get_db_path(request)
+    deleted = await run_in_threadpool(db.delete_personal_sentence, sentence_id, db_path)
+    if not deleted:
+        return JSONResponse({"error": "Saved sentence not found."}, status_code=404)
+    return JSONResponse({"deleted": True})
+
+
+async def api_toggle_personal_sentence_favorite(request: Request) -> JSONResponse:
+    sentence_id = int(request.path_params["sentence_id"])
+    data = await _parse_json(request)
+    db_path = _get_db_path(request)
+    is_favorite = bool(data.get("is_favorite", True))
+    updated = await run_in_threadpool(db.set_personal_sentence_favorite, sentence_id, is_favorite, db_path)
+    if not updated:
+        return JSONResponse({"error": "Saved sentence not found."}, status_code=404)
+    return JSONResponse({"id": sentence_id, "is_favorite": is_favorite})
+
+
+async def api_prepare_personal_practice(request: Request) -> JSONResponse:
+    sentence_id = int(request.path_params["sentence_id"])
+    db_path = _get_db_path(request)
+    item = await run_in_threadpool(db.get_personal_sentence, sentence_id, db_path)
+    if not item:
+        return JSONResponse({"error": "Saved sentence not found."}, status_code=404)
+
+    english_prompt = (item.get("english_translation") or "").strip()
+    used_ai = False
+    if not english_prompt:
+        def _generate_prompt():
+            service = ai_service.get_ai_service()
+            return service.generate_english_prompt_from_german(
+                german_sentence=item["german_text"],
+                level=item["level"],
+            )
+
+        try:
+            english_prompt = await run_in_threadpool(_generate_prompt)
+            used_ai = True
+        except ai_service.AIServiceError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=502)
+
+    return JSONResponse(
+        {
+            "exercise": {
+                "sentence_id": item["id"],
+                "english_prompt": english_prompt,
+                "level": item["level"],
+                "source_type": item["source_type"],
+                "is_favorite": item["is_favorite"],
+                "used_ai_prompt": used_ai,
+            }
+        }
+    )
+
+
+async def api_submit_personal_practice(request: Request) -> JSONResponse:
+    sentence_id = int(request.path_params["sentence_id"])
+    data = await _parse_json(request)
+    db_path = _get_db_path(request)
+
+    user_translation = str(data.get("user_translation", "")).strip()
+    if not user_translation:
+        return JSONResponse({"error": "Please enter a German translation."}, status_code=400)
+
+    item = await run_in_threadpool(db.get_personal_sentence, sentence_id, db_path)
+    if not item:
+        return JSONResponse({"error": "Saved sentence not found."}, status_code=404)
+
+    english_prompt = str(data.get("english_prompt") or item.get("english_translation") or "").strip()
+    if not english_prompt:
+        english_prompt = f"Translate this sentence naturally into German (matching: {item['german_text']})"
+
+    eval_level = item["level"] if item["level"] in ("A2", "B1", "B2") else "B1"
+
+    def _evaluate():
+        service = ai_service.get_ai_service()
+        result = service.evaluate_translation(
+            english_prompt=english_prompt,
+            user_translation=user_translation,
+            target_german=item["german_text"],
+            target_english=english_prompt,
+            target_grammar_info=item["notes"] or "Personal saved sentence",
+            reference_german=item["german_text"],
+            level=eval_level,
+        )
+        return result, service.last_provider_used
+
+    try:
+        result, provider_used = await run_in_threadpool(_evaluate)
+    except ai_service.AIServiceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+
+    await run_in_threadpool(db.mark_personal_sentence_reviewed, sentence_id, db_path)
+    updated_item = await run_in_threadpool(db.get_personal_sentence, sentence_id, db_path)
+
+    return JSONResponse(
+        {
+            "sentence_id": sentence_id,
+            "reference_german": item["german_text"],
+            "is_favorite": bool(updated_item["is_favorite"]) if updated_item else item["is_favorite"],
+            "last_reviewed_at": updated_item["last_reviewed_at"] if updated_item else None,
+            "provider_used": provider_used,
+            "evaluation": {
+                "verdict": result.verdict,
+                "grammar_correct": result.grammar_correct,
+                "semantic_accurate": result.semantic_accurate,
+                "grammar_summary": result.grammar_summary,
+                "semantic_summary": result.semantic_summary,
+                "score": result.score,
+                "corrected_german": result.corrected_german,
+                "grammar_feedback": result.grammar_feedback,
+                "word_order_feedback": result.word_order_feedback,
+                "natural_expressions": result.natural_expressions,
+                "alternatives": result.alternatives,
+            },
+        }
+    )
+
+
 async def api_get_graph(request: Request) -> JSONResponse:
     level = request.query_params.get("level", "All")
     db_path = _get_db_path(request)
@@ -363,6 +564,37 @@ async def api_delete_graph_link(request: Request) -> JSONResponse:
     return JSONResponse({"deleted": True, "link_id": link_id})
 
 
+async def api_tts(request: Request) -> Response:
+    data = await _parse_json(request)
+    text = str(data.get("text", "")).strip()
+    if not text:
+        return JSONResponse({"error": "Text is required for German speech."}, status_code=400)
+
+    gender = str(data.get("voice", tts_service.DEFAULT_VOICE_GENDER)).lower()
+    voice_name = tts_service.VOICES.get(gender, tts_service.VOICES["female"])
+    slow = bool(data.get("slow", False))
+
+    try:
+        audio_bytes = await (
+            tts_service.synthesize_slow(text, voice=voice_name)
+            if slow
+            else tts_service.synthesize(text, voice=voice_name)
+        )
+    except tts_service.TTSServiceError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    except Exception as exc:
+        return JSONResponse({"error": f"TTS synthesis failed: {exc}"}, status_code=503)
+
+    if not audio_bytes:
+        return JSONResponse({"error": "No audio generated."}, status_code=500)
+
+    return Response(
+        content=audio_bytes,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def api_get_settings(request: Request) -> JSONResponse:
     groq_key = (os.getenv("GROQ_API_KEY") or "").strip()
     gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
@@ -425,6 +657,7 @@ def create_app(db_path: Path | str | None = None, env_path: Path | None = None) 
         Route("/manifest.json", serve_manifest),
         Route("/sw.js", serve_sw),
         Route("/api/health", api_health, methods=["GET"]),
+        Route("/api/dashboard", api_dashboard, methods=["GET"]),
         Route("/api/vocab", api_list_vocab, methods=["GET"]),
         Route("/api/vocab", api_create_vocab, methods=["POST"]),
         Route("/api/vocab/{vocab_id:int}", api_update_vocab, methods=["PUT"]),
@@ -434,10 +667,18 @@ def create_app(db_path: Path | str | None = None, env_path: Path | None = None) 
         Route("/api/sentences/{sentence_id:int}", api_get_sentence, methods=["GET"]),
         Route("/api/sentences/{sentence_id:int}/favorite", api_toggle_favorite, methods=["POST"]),
         Route("/api/favorites", api_list_favorites, methods=["GET"]),
+        Route("/api/personal-sentences", api_list_personal_sentences, methods=["GET"]),
+        Route("/api/personal-sentences", api_create_personal_sentence, methods=["POST"]),
+        Route("/api/personal-sentences/{sentence_id:int}", api_update_personal_sentence, methods=["PUT"]),
+        Route("/api/personal-sentences/{sentence_id:int}", api_delete_personal_sentence, methods=["DELETE"]),
+        Route("/api/personal-sentences/{sentence_id:int}/favorite", api_toggle_personal_sentence_favorite, methods=["POST"]),
+        Route("/api/personal-sentences/{sentence_id:int}/practice/prepare", api_prepare_personal_practice, methods=["POST"]),
+        Route("/api/personal-sentences/{sentence_id:int}/practice/submit", api_submit_personal_practice, methods=["POST"]),
         Route("/api/graph", api_get_graph, methods=["GET"]),
         Route("/api/graph/recognize", api_recognize_graph, methods=["POST"]),
         Route("/api/graph/links", api_create_graph_link, methods=["POST"]),
         Route("/api/graph/links/{link_id:int}", api_delete_graph_link, methods=["DELETE"]),
+        Route("/api/tts", api_tts, methods=["POST"]),
         Route("/api/settings", api_get_settings, methods=["GET"]),
         Route("/api/settings", api_update_settings, methods=["POST"]),
         Mount("/static", app=StaticFiles(directory=str(PWA_DIR)), name="static"),

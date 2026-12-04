@@ -1,8 +1,9 @@
 "use strict";
 
 const state = {
-  tab: "practice",
+  tab: "dashboard",
   vocab: [],
+  vocabSubView: "list",
   practiceLevel: "All",
   selectedVocabId: null,
   activeSentence: null,
@@ -13,12 +14,23 @@ const state = {
   vocabLevel: "All",
   favSearch: "",
   favLevel: "All",
+  favMode: "personal",
   favorites: [],
+  personalSentences: [],
+  psSearch: "",
+  psLevel: "All",
+  psSource: "All",
+  psFavoritesOnly: false,
+  psSort: "newest",
+  psDeleteTargetId: null,
+  psPracticeState: null,
   graphLevel: "All",
   graphSearch: "",
   graphMode: "graph",
   graphData: { nodes: [], edges: [] },
   selectedGraphNodeId: null,
+  dailyGoal: Number(localStorage.getItem("df_daily_goal") || "10") || 10,
+  theme: localStorage.getItem("df_theme") || "light",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +53,73 @@ function showToast(msg) {
   toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
 }
 
+let activeAudio = null;
+let activeAudioUrl = null;
+
+function ttsButtonsHtml(text) {
+  const safe = escapeHtml(text || "");
+  return `
+    <span class="tts-inline">
+      <button type="button" class="tts-btn" data-tts-text="${safe}" title="Listen in German">🔊</button>
+      <button type="button" class="tts-btn" data-tts-text="${safe}" data-tts-slow="1" title="Listen slowly">🐢</button>
+    </span>
+  `;
+}
+
+function speakWithBrowserFallback(text, slow, btn) {
+  if (!("speechSynthesis" in window)) {
+    showToast("German audio is unavailable on this device.");
+    return;
+  }
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "de-DE";
+  utter.rate = slow ? 0.78 : 1.0;
+  const deVoice = window.speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith("de"));
+  if (deVoice) utter.voice = deVoice;
+  if (btn) btn.classList.add("playing");
+  utter.onend = () => { if (btn) btn.classList.remove("playing"); };
+  utter.onerror = () => { if (btn) btn.classList.remove("playing"); };
+  window.speechSynthesis.speak(utter);
+}
+
+async function speakGerman(text, slow = false, btn = null) {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return;
+
+  if (activeAudio) {
+    activeAudio.pause();
+    activeAudio = null;
+  }
+  if (activeAudioUrl) {
+    URL.revokeObjectURL(activeAudioUrl);
+    activeAudioUrl = null;
+  }
+  document.querySelectorAll(".tts-btn.playing").forEach((el) => el.classList.remove("playing"));
+  if (btn) btn.classList.add("playing");
+
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: cleaned, slow }),
+    });
+    if (!res.ok) throw new Error("Server TTS unavailable");
+    const blob = await res.blob();
+    activeAudioUrl = URL.createObjectURL(blob);
+    activeAudio = new Audio(activeAudioUrl);
+    activeAudio.onended = () => { if (btn) btn.classList.remove("playing"); };
+    activeAudio.onerror = () => {
+      if (btn) btn.classList.remove("playing");
+      speakWithBrowserFallback(cleaned, slow, btn);
+    };
+    await activeAudio.play();
+  } catch {
+    if (btn) btn.classList.remove("playing");
+    speakWithBrowserFallback(cleaned, slow, btn);
+  }
+}
+
 async function api(url, options = {}) {
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
@@ -54,22 +133,184 @@ async function api(url, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Navigation
+// Theme & Navigation
 // ---------------------------------------------------------------------------
+
+function applyTheme(theme) {
+  const resolved = theme === "dark" ? "dark" : "light";
+  state.theme = resolved;
+  document.documentElement.setAttribute("data-theme", resolved);
+  localStorage.setItem("df_theme", resolved);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", resolved === "dark" ? "#161916" : "#F8F7F3");
+
+  document.querySelectorAll(".theme-toggle-btn").forEach((btn) => {
+    const icon = btn.querySelector(".theme-icon");
+    const label = btn.querySelector(".theme-label");
+    if (icon) icon.textContent = resolved === "dark" ? "☀" : "☾";
+    if (label) label.textContent = resolved === "dark" ? "Light Mode" : "Dark Mode";
+    if (!icon && !label) btn.textContent = resolved === "dark" ? "☀" : "☾";
+  });
+}
+
+function toggleTheme() {
+  applyTheme(state.theme === "dark" ? "light" : "dark");
+}
 
 function switchTab(tab) {
   state.tab = tab;
-  document.querySelectorAll(".pill-tab").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tab === tab);
+  document.querySelectorAll(".nav-item, .mobile-nav-item").forEach((btn) => {
+    const isActive = btn.dataset.tab === tab;
+    btn.classList.toggle("active", isActive);
+    if (btn.hasAttribute("aria-selected")) {
+      btn.setAttribute("aria-selected", isActive ? "true" : "false");
+    }
   });
-  ["practice", "favorites", "vocabulary", "graph"].forEach((name) => {
-    $(`view-${name}`).classList.toggle("hidden", name !== tab);
-    $(`view-${name}`).classList.toggle("active", name === tab);
+  ["dashboard", "practice", "vocabulary", "sentences", "favorites", "progress", "settings"].forEach((name) => {
+    const el = $(`view-${name}`);
+    if (!el) return;
+    el.classList.toggle("hidden", name !== tab);
+    el.classList.toggle("active", name === tab);
   });
-  if (tab === "favorites") loadFavorites();
-  if (tab === "vocabulary") loadVocabulary();
+  if (tab === "dashboard") loadDashboard();
   if (tab === "practice") renderPractice();
-  if (tab === "graph") loadGraph();
+  if (tab === "vocabulary") {
+    if (state.vocabSubView === "graph") loadGraph();
+    else loadVocabulary();
+  }
+  if (tab === "sentences") loadPersonalSentences();
+  if (tab === "favorites") loadFavorites();
+  if (tab === "progress") loadProgress();
+  if (tab === "settings") loadSettingsView();
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard & Progress Views
+// ---------------------------------------------------------------------------
+
+async function loadDashboard() {
+  try {
+    const stats = await api(`/api/dashboard?daily_goal=${state.dailyGoal}`);
+    $("dash-today-count").textContent = String(stats.today_activity);
+    $("dash-goal-target").textContent = String(stats.daily_goal);
+    $("dash-streak-pill").textContent = `${stats.streak_days} day streak`;
+
+    const pct = Math.min(100, Math.round((stats.today_activity / Math.max(1, stats.daily_goal)) * 100));
+    $("dash-progress-fill").style.width = `${pct}%`;
+    $("dash-progress-track").setAttribute("aria-valuenow", String(pct));
+
+    if (stats.today_activity >= stats.daily_goal) {
+      $("dash-goal-hint").textContent = "Daily goal reached. Great consistency today!";
+    } else {
+      const rem = stats.daily_goal - stats.today_activity;
+      $("dash-goal-hint").textContent = `${rem} more review${rem === 1 ? "" : "s"} to reach today's goal.`;
+    }
+
+    $("dash-stat-vocab").textContent = String(stats.vocab_total);
+    $("dash-stat-sentences").textContent = String(stats.personal_total);
+    $("dash-stat-score").textContent = stats.attempts_total ? `${stats.avg_score_all}%` : "—";
+    $("dash-stat-attempts").textContent = `${stats.attempts_total} exercise${stats.attempts_total === 1 ? "" : "s"}`;
+    $("dash-stat-favs").textContent = String(stats.personal_favorites + stats.favorite_challenges);
+
+    const rv = $("dash-recent-vocab");
+    if (!stats.recent_vocab.length) {
+      rv.innerHTML = `<p class="muted small-text" style="margin:0;">No vocabulary added yet.</p>`;
+    } else {
+      rv.innerHTML = stats.recent_vocab
+        .map((v) => `
+          <div class="mini-row">
+            <div style="min-width:0;">
+              <div class="mini-row-title"><span class="badge" style="margin-right:6px;">${escapeHtml(v.level)}</span>${escapeHtml(v.german)}</div>
+              <div class="mini-row-sub">${escapeHtml(v.english)}</div>
+            </div>
+            ${ttsButtonsHtml(v.german)}
+          </div>
+        `)
+        .join("");
+    }
+
+    const rs = $("dash-recent-sentences");
+    if (!stats.recent_personal.length) {
+      rs.innerHTML = `<p class="muted small-text" style="margin:0;">No personal sentences saved yet.</p>`;
+    } else {
+      rs.innerHTML = stats.recent_personal
+        .map((s) => `
+          <div class="mini-row">
+            <div style="min-width:0;">
+              <div class="mini-row-title">${escapeHtml(s.german_text)}</div>
+              <div class="mini-row-sub">${escapeHtml(s.source_type)} · ${escapeHtml(s.level)}${s.english_translation ? " · " + escapeHtml(s.english_translation) : ""}</div>
+            </div>
+            ${ttsButtonsHtml(s.german_text)}
+          </div>
+        `)
+        .join("");
+    }
+
+    const rf = $("dash-recent-favorites");
+    if (!stats.recent_favorites.length) {
+      rf.innerHTML = `<p class="muted small-text" style="margin:0;">Star sentences in My Sentences to pin them here for quick review.</p>`;
+    } else {
+      rf.innerHTML = stats.recent_favorites
+        .map((s) => `
+          <div class="mini-row">
+            <div style="min-width:0;">
+              <div class="mini-row-title">★ ${escapeHtml(s.german_text)}</div>
+              ${s.english_translation ? `<div class="mini-row-sub">${escapeHtml(s.english_translation)}</div>` : ""}
+            </div>
+            <button class="btn-secondary small" data-dash-practice-ps="${s.id}" type="button">Practice</button>
+          </div>
+        `)
+        .join("");
+      rf.querySelectorAll("[data-dash-practice-ps]").forEach((btn) => {
+        btn.addEventListener("click", () => startPersonalSentencePractice(Number(btn.dataset.dashPracticePs), btn));
+      });
+    }
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderLevelBars(containerId, countsMap, levels) {
+  const el = $(containerId);
+  const total = levels.reduce((acc, lvl) => acc + (countsMap[lvl] || 0), 0);
+  if (!total) {
+    el.innerHTML = `<p class="muted small-text" style="margin:0;">No entries recorded yet.</p>`;
+    return;
+  }
+  el.innerHTML = levels
+    .map((lvl) => {
+      const count = countsMap[lvl] || 0;
+      const pct = Math.round((count / total) * 100);
+      return `
+        <div class="level-bar-row">
+          <div class="level-bar-head">
+            <span>${escapeHtml(lvl)}</span>
+            <span class="muted">${count} (${pct}%)</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pct}%"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+async function loadProgress() {
+  try {
+    const stats = await api(`/api/dashboard?daily_goal=${state.dailyGoal}`);
+    $("prog-streak").textContent = `${stats.streak_days}d`;
+    $("prog-accuracy").textContent = `${stats.correct_rate}%`;
+    $("prog-avg-score").textContent = stats.attempts_total ? `${stats.avg_score_all}%` : "—";
+    $("prog-total-attempts").textContent = `${stats.attempts_total} total exercise${stats.attempts_total === 1 ? "" : "s"}`;
+    $("prog-today").textContent = String(stats.today_activity);
+    $("prog-goal-note").textContent = `Goal: ${stats.daily_goal}/day`;
+
+    renderLevelBars("prog-vocab-bars", stats.vocab_by_level || {}, ["A2", "B1", "B2"]);
+    renderLevelBars("prog-ps-bars", stats.personal_by_level || {}, ["A2", "B1", "B2", "C1", "Unknown"]);
+  } catch (err) {
+    showToast(err.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -122,6 +363,7 @@ function renderPractice() {
     <div>
       <span class="badge">${escapeHtml(selected.level)}</span>
       <span class="list-row-title">${escapeHtml(selected.german)}</span>
+      ${ttsButtonsHtml(selected.german)}
     </div>
     <div class="list-row-sub" style="margin-top:6px;">${escapeHtml(selected.english)}</div>
     ${grammarHtml}
@@ -175,13 +417,13 @@ function buildFeedbackHtml(ev, referenceGerman, userTranslation) {
     </div>
     <span class="section-label">Your submission</span>
     <p class="small-text muted" style="margin:4px 0 10px;">${escapeHtml(userTranslation)}</p>
-    <span class="section-label">Corrected German</span>
+    <span class="section-label">Corrected German ${ttsButtonsHtml(ev.corrected_german)}</span>
     <div class="corrected-box">${escapeHtml(ev.corrected_german)}</div>
     <div class="card">
       <p class="small-text" style="margin:0 0 8px;"><strong>Grammar explanations</strong><br/>${escapeHtml(ev.grammar_feedback || "No grammatical mistakes.")}</p>
       <p class="small-text" style="margin:0 0 8px;"><strong>Word order</strong><br/>${escapeHtml(ev.word_order_feedback || "Word order is natural and correct.")}</p>
       ${ev.natural_expressions ? `<p class="small-text" style="margin:0 0 8px;"><strong>Optional stylistic improvements</strong><br/>${escapeHtml(ev.natural_expressions)}</p>` : ""}
-      ${alts.length ? `<p class="small-text" style="margin:0;"><strong>Alternative valid translations</strong></p><ul class="small-text" style="margin:4px 0 0;padding-left:18px;">${alts.map((a) => `<li>${escapeHtml(a)}</li>`).join("")}</ul>` : ""}
+      ${alts.length ? `<p class="small-text" style="margin:0;"><strong>Alternative valid translations</strong></p><ul class="small-text" style="margin:4px 0 0;padding-left:18px;">${alts.map((a) => `<li>${escapeHtml(a)} ${ttsButtonsHtml(a)}</li>`).join("")}</ul>` : ""}
     </div>
   `;
 }
@@ -199,7 +441,7 @@ function renderEvaluation() {
   el.innerHTML = `
     <div class="eval-header">
       <h2 class="sheet-title" style="margin:0;">Evaluation</h2>
-      <button id="btn-toggle-fav" class="btn-soft-pill ${isFav ? "active-fav" : ""}" type="button">
+      <button id="btn-toggle-fav" class="btn-secondary small ${isFav ? "fav-active" : ""}" type="button">
         ${isFav ? "★ Favorited" : "☆ Save to Favorites"}
       </button>
     </div>
@@ -279,11 +521,289 @@ async function handleSubmitTranslation(e) {
 }
 
 // ---------------------------------------------------------------------------
+// My Sentences View (Personal Sentence Library)
+// ---------------------------------------------------------------------------
+
+function formatShortDate(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr.replace(" ", "T"));
+  if (Number.isNaN(d.getTime())) return isoStr.slice(0, 10);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function safeExternalUrl(url) {
+  const raw = (url || "").trim();
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return "";
+}
+
+function buildPersonalSentenceCardHtml(item) {
+  const isFav = Boolean(item.is_favorite);
+  const url = safeExternalUrl(item.source_url);
+  const sourceHtml = url
+    ? `<a class="source-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.source_type)} ↗</a>`
+    : `<span class="badge badge-neutral">${escapeHtml(item.source_type)}</span>`;
+  const added = formatShortDate(item.created_at);
+  const reviewed = item.last_reviewed_at ? ` · Reviewed ${formatShortDate(item.last_reviewed_at)}` : "";
+
+  return `
+    <article class="sentence-card" data-ps-card="${item.id}">
+      <div class="card-top-row">
+        <div class="card-badges">
+          <span class="badge">${escapeHtml(item.level)}</span>
+          ${sourceHtml}
+          ${added ? `<span class="muted small-text">Added ${escapeHtml(added)}${escapeHtml(reviewed)}</span>` : ""}
+        </div>
+        <button
+          class="icon-btn ${isFav ? "fav-active" : ""}"
+          data-ps-fav="${item.id}"
+          data-ps-fav-val="${isFav ? "1" : "0"}"
+          type="button"
+          aria-label="${isFav ? "Remove from favorites" : "Add to favorites"}"
+          title="${isFav ? "Remove favorite" : "Mark as favorite"}"
+        >${isFav ? "★" : "☆"}</button>
+      </div>
+      <p class="german-sentence">${escapeHtml(item.german_text)} ${ttsButtonsHtml(item.german_text)}</p>
+      ${item.english_translation ? `<div class="english-meaning">${escapeHtml(item.english_translation)}</div>` : ""}
+      ${item.notes ? `<div class="muted small-text">Note: ${escapeHtml(item.notes)}</div>` : ""}
+      <div class="card-actions">
+        <button class="btn-primary small" data-ps-practice="${item.id}" type="button">Practice</button>
+        <button class="btn-secondary small" data-ps-edit="${item.id}" type="button">Edit</button>
+        <button class="icon-btn danger-hover" data-ps-del="${item.id}" type="button" aria-label="Delete sentence" title="Delete sentence">✕</button>
+      </div>
+    </article>
+  `;
+}
+
+function bindPersonalSentenceCardActions(container, items, onReload) {
+  container.querySelectorAll("[data-ps-fav]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = Number(btn.dataset.psFav);
+      const nextFav = btn.dataset.psFavVal !== "1";
+      try {
+        await api(`/api/personal-sentences/${id}/favorite`, {
+          method: "POST",
+          body: JSON.stringify({ is_favorite: nextFav }),
+        });
+        showToast(nextFav ? "Added to Favorites ★" : "Removed from Favorites");
+        await onReload();
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+  });
+
+  container.querySelectorAll("[data-ps-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.psEdit);
+      const item = items.find((x) => x.id === id);
+      if (item) openPersonalSentenceModal(item);
+    });
+  });
+
+  container.querySelectorAll("[data-ps-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.psDel);
+      const item = items.find((x) => x.id === id);
+      if (item) openPersonalDeleteModal(item);
+    });
+  });
+
+  container.querySelectorAll("[data-ps-practice]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.psPractice);
+      startPersonalSentencePractice(id, btn);
+    });
+  });
+}
+
+async function loadPersonalSentences() {
+  try {
+    const params = new URLSearchParams({
+      search: state.psSearch,
+      level: state.psLevel,
+      source: state.psSource,
+      favorites_only: state.psFavoritesOnly ? "true" : "false",
+      sort: state.psSort,
+    });
+    const data = await api(`/api/personal-sentences?${params.toString()}`);
+    state.personalSentences = data.items || [];
+    renderPersonalSentences();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function renderPersonalSentences() {
+  const items = state.personalSentences;
+  $("ps-count").textContent = `${items.length} sentence${items.length === 1 ? "" : "s"}`;
+  const listEl = $("ps-list");
+
+  if (!items.length) {
+    listEl.innerHTML = `<div class="card"><p class="muted" style="margin:0;">No saved sentences match your filter. Tap <strong>+ Add Sentence</strong> to save one.</p></div>`;
+    return;
+  }
+
+  listEl.innerHTML = items.map(buildPersonalSentenceCardHtml).join("");
+  bindPersonalSentenceCardActions(listEl, items, loadPersonalSentences);
+}
+
+function openPersonalSentenceModal(item = null) {
+  $("ps-edit-id").value = item ? String(item.id) : "";
+  $("ps-modal-title").textContent = item ? "Edit Sentence" : "Add Sentence";
+  $("ps-german").value = item ? item.german_text : "";
+  $("ps-english").value = item ? item.english_translation : "";
+  $("ps-source").value = item ? item.source_type : "Other";
+  $("ps-level").value = item ? item.level : "Unknown";
+  $("ps-url").value = item ? item.source_url : "";
+  $("ps-notes").value = item ? item.notes : "";
+  $("ps-favorite").checked = item ? Boolean(item.is_favorite) : false;
+  $("ps-modal").classList.remove("hidden");
+}
+
+async function handleSavePersonalSentence(e) {
+  e.preventDefault();
+  const editId = $("ps-edit-id").value;
+  const payload = {
+    german_text: $("ps-german").value,
+    english_translation: $("ps-english").value,
+    source_type: $("ps-source").value,
+    level: $("ps-level").value,
+    source_url: $("ps-url").value,
+    notes: $("ps-notes").value,
+    is_favorite: $("ps-favorite").checked,
+  };
+  try {
+    if (editId) {
+      await api(`/api/personal-sentences/${editId}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      showToast("Sentence updated");
+    } else {
+      await api("/api/personal-sentences", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      showToast("Sentence saved to My Sentences");
+    }
+    $("ps-modal").classList.add("hidden");
+    await loadPersonalSentences();
+    if (state.tab === "favorites") await loadFavorites();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+function openPersonalDeleteModal(item) {
+  state.psDeleteTargetId = item.id;
+  $("ps-delete-preview").textContent = `Remove "${item.german_text}" from your library? This cannot be undone.`;
+  $("ps-delete-modal").classList.remove("hidden");
+}
+
+async function confirmDeletePersonalSentence() {
+  const id = state.psDeleteTargetId;
+  if (!id) return;
+  try {
+    await api(`/api/personal-sentences/${id}`, { method: "DELETE" });
+    $("ps-delete-modal").classList.add("hidden");
+    state.psDeleteTargetId = null;
+    showToast("Sentence deleted");
+    await loadPersonalSentences();
+    if (state.tab === "favorites") await loadFavorites();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function startPersonalSentencePractice(sentenceId, triggerBtn = null) {
+  if (triggerBtn) {
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "Preparing...";
+  }
+  try {
+    const data = await api(`/api/personal-sentences/${sentenceId}/practice/prepare`, {
+      method: "POST",
+    });
+    const ex = data.exercise;
+    state.psPracticeState = {
+      sentence_id: ex.sentence_id,
+      english_prompt: ex.english_prompt,
+      level: ex.level,
+      source_type: ex.source_type,
+    };
+    const meta = [ex.level, ex.source_type, ex.used_ai_prompt ? "AI prompt" : "Saved translation"]
+      .filter(Boolean)
+      .join(" · ");
+    $("ps-practice-prompt-card").innerHTML = `
+      <div class="meta-line">${escapeHtml(meta)}</div>
+      <p class="prompt-text" style="font-size:1.12rem;">${escapeHtml(ex.english_prompt)}</p>
+    `;
+    $("ps-practice-input").value = "";
+    $("ps-practice-eval").classList.add("hidden");
+    $("ps-practice-eval").innerHTML = "";
+    $("ps-practice-modal").classList.remove("hidden");
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    if (triggerBtn) {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = "Practice";
+    }
+  }
+}
+
+async function handleSubmitPersonalPractice(e) {
+  e.preventDefault();
+  if (!state.psPracticeState) return;
+  const text = $("ps-practice-input").value.trim();
+  if (!text) {
+    showToast("Please write a German translation first.");
+    return;
+  }
+  const btn = $("btn-submit-ps-practice");
+  btn.disabled = true;
+  btn.textContent = "Checking...";
+  try {
+    const data = await api(`/api/personal-sentences/${state.psPracticeState.sentence_id}/practice/submit`, {
+      method: "POST",
+      body: JSON.stringify({
+        user_translation: text,
+        english_prompt: state.psPracticeState.english_prompt,
+      }),
+    });
+    const evalEl = $("ps-practice-eval");
+    evalEl.classList.remove("hidden");
+    evalEl.innerHTML = buildFeedbackHtml(data.evaluation, data.reference_german, text);
+    if (state.tab === "sentences") await loadPersonalSentences();
+    if (state.tab === "favorites") await loadFavorites();
+  } catch (err) {
+    showToast(err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Check Translation";
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Favorites View
 // ---------------------------------------------------------------------------
 
 async function loadFavorites() {
   try {
+    if (state.favMode === "personal") {
+      const params = new URLSearchParams({
+        search: state.favSearch,
+        level: state.favLevel,
+        favorites_only: "true",
+        sort: "newest",
+      });
+      const data = await api(`/api/personal-sentences?${params.toString()}`);
+      state.favorites = data.items || [];
+      renderFavoritePersonalSentences();
+      return;
+    }
     const params = new URLSearchParams({
       search: state.favSearch,
       level: state.favLevel,
@@ -294,6 +814,20 @@ async function loadFavorites() {
   } catch (err) {
     showToast(err.message);
   }
+}
+
+function renderFavoritePersonalSentences() {
+  const count = state.favorites.length;
+  $("fav-count").textContent = `${count} favorite personal sentence${count === 1 ? "" : "s"}`;
+  const listEl = $("favorites-list");
+
+  if (!count) {
+    listEl.innerHTML = `<div class="card"><p class="muted" style="margin:0;">No favorite personal sentences yet. Tap ☆ on any sentence in <strong>My Sentences</strong>.</p></div>`;
+    return;
+  }
+
+  listEl.innerHTML = state.favorites.map(buildPersonalSentenceCardHtml).join("");
+  bindPersonalSentenceCardActions(listEl, state.favorites, loadFavorites);
 }
 
 function renderFavorites() {
@@ -311,7 +845,7 @@ function renderFavorites() {
       const meta = [item.level, item.context_tag, item.structure_tag].filter(Boolean).join(" · ");
       const attemptHtml = item.latest_attempt
         ? buildFeedbackHtml(item.latest_attempt, item.reference_german, item.latest_attempt.user_translation)
-        : `<p class="small-text" style="margin:6px 0 0;"><strong>Reference German:</strong> ${escapeHtml(item.reference_german)}</p>`;
+        : `<p class="small-text" style="margin:6px 0 0;"><strong>Reference German:</strong> ${escapeHtml(item.reference_german)} ${ttsButtonsHtml(item.reference_german)}</p>`;
 
       return `
         <div class="card">
@@ -320,9 +854,9 @@ function renderFavorites() {
             ${escapeHtml(meta)}
           </div>
           <p class="prompt-text" style="font-size:1.1rem;margin-top:8px;">${escapeHtml(item.english_prompt)}</p>
-          <div class="controls-row" style="margin:12px 0 0;">
-            <button class="btn-soft-pill" data-fav-practice="${item.id}" type="button">Practice Again</button>
-            <button class="btn-soft-pill" data-fav-remove="${item.id}" type="button">Remove</button>
+          <div class="card-actions" style="margin:12px 0 0;">
+            <button class="btn-primary small" data-fav-practice="${item.id}" type="button">Practice Again</button>
+            <button class="btn-secondary small" data-fav-remove="${item.id}" type="button">Remove Favorite</button>
           </div>
           <details class="drawer">
             <summary>View saved correction &amp; alternatives</summary>
@@ -393,31 +927,32 @@ async function loadVocabulary() {
 }
 
 function renderVocabularyList(items) {
-  $("vocab-count").textContent = `${items.length} saved entr${items.length === 1 ? "y" : "ies"}`;
+  $("vocab-count").textContent = `${items.length} saved word${items.length === 1 ? "" : "s"}`;
   const listEl = $("vocab-list");
 
   if (!items.length) {
-    listEl.innerHTML = `<div class="list-row"><span class="muted">No vocabulary entries found.</span></div>`;
+    listEl.innerHTML = `<div class="card empty-state"><p class="muted" style="margin:0;">No vocabulary entries found. Add a German word to begin.</p></div>`;
     return;
   }
 
   listEl.innerHTML = items
     .map((item) => `
-      <div class="list-row">
-        <div class="list-row-main">
-          <div>
+      <article class="vocab-card">
+        <div class="card-top-row">
+          <div class="card-badges">
             <span class="badge">${escapeHtml(item.level)}</span>
-            <span class="list-row-title">${escapeHtml(item.german)}</span>
           </div>
-          <div class="list-row-sub">${escapeHtml(item.english)}</div>
-          ${item.grammar_info ? `<div class="meta-line" style="margin-top:3px;">${escapeHtml(item.grammar_info)}</div>` : ""}
+          ${ttsButtonsHtml(item.german)}
         </div>
-        <div class="list-row-actions">
-          <button class="btn-soft-pill" data-vocab-practice="${item.id}" type="button">Practice</button>
-          <button class="btn-soft-pill" data-vocab-edit="${item.id}" type="button">Edit</button>
-          <button class="circle-btn small" data-vocab-del="${item.id}" type="button" title="Delete">−</button>
+        <div class="german-word">${escapeHtml(item.german)}</div>
+        <div class="english-meaning">${escapeHtml(item.english)}</div>
+        ${item.grammar_info ? `<div class="grammar-pill">${escapeHtml(item.grammar_info)}</div>` : ""}
+        <div class="card-actions">
+          <button class="btn-primary small" data-vocab-practice="${item.id}" type="button">Practice</button>
+          <button class="btn-secondary small" data-vocab-edit="${item.id}" type="button">Edit</button>
+          <button class="icon-btn danger-hover" data-vocab-del="${item.id}" type="button" aria-label="Delete word" title="Delete word">✕</button>
         </div>
-      </div>
+      </article>
     `)
     .join("");
 
@@ -450,7 +985,14 @@ function renderVocabularyList(items) {
           state.activeSentence = null;
           state.lastEvaluation = null;
         }
-        await refreshAllVocab();
+        document.addEventListener("click", (e) => {
+    const ttsBtn = e.target.closest("[data-tts-text]");
+    if (ttsBtn) {
+      speakGerman(ttsBtn.dataset.ttsText, ttsBtn.dataset.ttsSlow === "1", ttsBtn);
+    }
+  });
+
+  await refreshAllVocab();
         showToast("Deleted entry");
       } catch (err) {
         showToast(err.message);
@@ -506,17 +1048,25 @@ async function handleSaveVocab(e) {
       showToast("Added vocabulary");
     }
     $("vocab-modal").classList.add("hidden");
-    await refreshAllVocab();
+    document.addEventListener("click", (e) => {
+    const ttsBtn = e.target.closest("[data-tts-text]");
+    if (ttsBtn) {
+      speakGerman(ttsBtn.dataset.ttsText, ttsBtn.dataset.ttsSlow === "1", ttsBtn);
+    }
+  });
+
+  await refreshAllVocab();
   } catch (err) {
     showToast(err.message);
   }
 }
 
 // ---------------------------------------------------------------------------
-// Settings Modal
+// Settings View
 // ---------------------------------------------------------------------------
 
-async function openSettingsModal() {
+async function loadSettingsView() {
+  $("setting-daily-goal").value = String(state.dailyGoal);
   try {
     const info = await api("/api/settings");
     const active = [info.has_groq ? "Groq" : "", info.has_gemini ? "Gemini" : ""].filter(Boolean).join(" + ") || "None";
@@ -529,7 +1079,6 @@ async function openSettingsModal() {
   } catch (err) {
     showToast(err.message);
   }
-  $("settings-modal").classList.remove("hidden");
 }
 
 async function handleSaveSettings(e) {
@@ -545,8 +1094,8 @@ async function handleSaveSettings(e) {
         gemini_model: $("setting-gemini-model").value,
       }),
     });
-    $("settings-modal").classList.add("hidden");
-    showToast("Saved settings to .env");
+    await loadSettingsView();
+    showToast("Saved AI settings to .env");
   } catch (err) {
     showToast(err.message);
   }
@@ -1182,8 +1731,42 @@ async function init() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  document.querySelectorAll(".pill-tab").forEach((btn) => {
+  applyTheme(state.theme);
+  document.querySelectorAll(".theme-toggle-btn").forEach((btn) => {
+    btn.addEventListener("click", toggleTheme);
+  });
+
+  document.querySelectorAll(".nav-item, .mobile-nav-item").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  document.querySelectorAll("[data-tab-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tabJump));
+  });
+
+  $("btn-dash-practice").addEventListener("click", () => switchTab("practice"));
+
+  $("btn-vocab-view-list").addEventListener("click", () => {
+    state.vocabSubView = "list";
+    $("btn-vocab-view-list").classList.add("active");
+    $("btn-vocab-view-graph").classList.remove("active");
+    $("vocab-list-panel").classList.remove("hidden");
+    $("vocab-graph-panel").classList.add("hidden");
+    loadVocabulary();
+  });
+  $("btn-vocab-view-graph").addEventListener("click", () => {
+    state.vocabSubView = "graph";
+    $("btn-vocab-view-graph").classList.add("active");
+    $("btn-vocab-view-list").classList.remove("active");
+    $("vocab-graph-panel").classList.remove("hidden");
+    $("vocab-list-panel").classList.add("hidden");
+    loadGraph();
+  });
+
+  $("btn-save-study-prefs").addEventListener("click", () => {
+    const val = Math.max(1, Math.min(100, Number($("setting-daily-goal").value || "10")));
+    state.dailyGoal = val;
+    localStorage.setItem("df_daily_goal", String(val));
+    showToast(`Daily goal set to ${val} reviews`);
   });
 
   $("btn-go-vocab").addEventListener("click", () => {
@@ -1229,13 +1812,55 @@ async function init() {
     state.favLevel = lvl;
     loadFavorites();
   });
+  document.querySelectorAll("#fav-view-mode-chips .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#fav-view-mode-chips .seg-btn").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      state.favMode = btn.dataset.favMode;
+      loadFavorites();
+    });
+  });
+
+  $("ps-search").addEventListener("input", (e) => {
+    state.psSearch = e.target.value;
+    loadPersonalSentences();
+  });
+  $("ps-source-filter").addEventListener("change", (e) => {
+    state.psSource = e.target.value;
+    loadPersonalSentences();
+  });
+  $("ps-sort-order").addEventListener("change", (e) => {
+    state.psSort = e.target.value;
+    loadPersonalSentences();
+  });
+  document.querySelectorAll("#ps-fav-chips .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#ps-fav-chips .seg-btn").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      state.psFavoritesOnly = btn.dataset.fav === "only";
+      loadPersonalSentences();
+    });
+  });
+  bindChipGroup("ps-level-chips", (lvl) => {
+    state.psLevel = lvl;
+    loadPersonalSentences();
+  });
+
+  $("btn-fab-add-sentence").addEventListener("click", () => openPersonalSentenceModal());
+  $("btn-close-ps-modal").addEventListener("click", () => $("ps-modal").classList.add("hidden"));
+  $("ps-form").addEventListener("submit", handleSavePersonalSentence);
+
+  $("btn-close-ps-delete").addEventListener("click", () => $("ps-delete-modal").classList.add("hidden"));
+  $("btn-cancel-ps-delete").addEventListener("click", () => $("ps-delete-modal").classList.add("hidden"));
+  $("btn-confirm-ps-delete").addEventListener("click", confirmDeletePersonalSentence);
+
+  $("btn-close-ps-practice").addEventListener("click", () => $("ps-practice-modal").classList.add("hidden"));
+  $("ps-practice-form").addEventListener("submit", handleSubmitPersonalPractice);
 
   $("btn-fab-add").addEventListener("click", () => openVocabModal());
   $("btn-close-vocab-modal").addEventListener("click", () => $("vocab-modal").classList.add("hidden"));
   $("vocab-form").addEventListener("submit", handleSaveVocab);
 
-  $("btn-settings").addEventListener("click", openSettingsModal);
-  $("btn-close-settings").addEventListener("click", () => $("settings-modal").classList.add("hidden"));
   $("settings-form").addEventListener("submit", handleSaveSettings);
 
   $("graph-search").addEventListener("input", (e) => {
@@ -1265,7 +1890,15 @@ async function init() {
     buildGraphSimulation();
   });
 
+  document.addEventListener("click", (e) => {
+    const ttsBtn = e.target.closest("[data-tts-text]");
+    if (ttsBtn) {
+      speakGerman(ttsBtn.dataset.ttsText, ttsBtn.dataset.ttsSlow === "1", ttsBtn);
+    }
+  });
+
   await refreshAllVocab();
+  await loadDashboard();
 }
 
 init();

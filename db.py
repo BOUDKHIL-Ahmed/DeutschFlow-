@@ -15,6 +15,8 @@ DEFAULT_DB_PATH = Path(
 )
 VALID_LEVELS = ("A2", "B1", "B2")
 VALID_VERDICTS = ("correct", "minor_issues", "needs_work")
+PERSONAL_SENTENCE_LEVELS = ("A2", "B1", "B2", "C1", "Unknown")
+PERSONAL_SENTENCE_SOURCES = ("DW", "YouTube", "Book", "Website", "Podcast", "Other")
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS vocabulary (
@@ -77,6 +79,24 @@ CREATE TABLE IF NOT EXISTS vocab_links (
 
 CREATE INDEX IF NOT EXISTS idx_vocab_links_source ON vocab_links(source_vocab_id);
 CREATE INDEX IF NOT EXISTS idx_vocab_links_target ON vocab_links(target_vocab_id);
+
+CREATE TABLE IF NOT EXISTS personal_sentences (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    german_text         TEXT NOT NULL,
+    english_translation TEXT NOT NULL DEFAULT '',
+    source_type         TEXT NOT NULL DEFAULT 'Other',
+    source_url          TEXT NOT NULL DEFAULT '',
+    level               TEXT NOT NULL DEFAULT 'Unknown' CHECK (level IN ('A2', 'B1', 'B2', 'C1', 'Unknown')),
+    notes               TEXT NOT NULL DEFAULT '',
+    is_favorite         INTEGER NOT NULL DEFAULT 0,
+    created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_reviewed_at    DATETIME
+);
+
+CREATE INDEX IF NOT EXISTS idx_personal_sentences_favorite ON personal_sentences(is_favorite);
+CREATE INDEX IF NOT EXISTS idx_personal_sentences_level ON personal_sentences(level);
+CREATE INDEX IF NOT EXISTS idx_personal_sentences_source ON personal_sentences(source_type);
 """
 
 
@@ -104,11 +124,31 @@ def get_connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connec
 
 
 def init_db(db_path: Path | str | None = None) -> None:
-    """Create tables and indexes if they do not exist."""
+    """Create tables and indexes if they do not exist, and run safe migrations."""
     with get_connection(db_path) as conn:
         if str(db_path or DEFAULT_DB_PATH) != ":memory:":
             conn.execute("PRAGMA journal_mode = WAL;")
         conn.executescript(SCHEMA_SQL)
+        _migrate_personal_sentences(conn)
+
+
+def _migrate_personal_sentences(conn: sqlite3.Connection) -> None:
+    """Safely ensure all expected columns exist on personal_sentences without altering existing data."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(personal_sentences)").fetchall()}
+    expected = {
+        "english_translation": "TEXT NOT NULL DEFAULT ''",
+        "source_type": "TEXT NOT NULL DEFAULT 'Other'",
+        "source_url": "TEXT NOT NULL DEFAULT ''",
+        "level": "TEXT NOT NULL DEFAULT 'Unknown'",
+        "notes": "TEXT NOT NULL DEFAULT ''",
+        "is_favorite": "INTEGER NOT NULL DEFAULT 0",
+        "created_at": "DATETIME DEFAULT CURRENT_TIMESTAMP",
+        "updated_at": "DATETIME DEFAULT CURRENT_TIMESTAMP",
+        "last_reviewed_at": "DATETIME",
+    }
+    for col_name, col_def in expected.items():
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE personal_sentences ADD COLUMN {col_name} {col_def};")
 
 
 def _validate_level(level: str) -> str:
@@ -794,4 +834,406 @@ def recognize_local_vocab_links(db_path: Path | str | None = None) -> int:
                 linked_count += 1
 
     return linked_count
+
+
+# ---------------------------------------------------------------------------
+# Personal Sentence Library (My Sentences)
+# ---------------------------------------------------------------------------
+
+def _validate_personal_level(level: str) -> str:
+    raw = (level or "Unknown").strip()
+    if not raw or raw.lower() == "unknown":
+        return "Unknown"
+    upper = raw.upper()
+    if upper not in ("A2", "B1", "B2", "C1"):
+        raise ValueError(f"Level must be one of {PERSONAL_SENTENCE_LEVELS}, got {level!r}")
+    return upper
+
+
+def _validate_personal_source(source_type: str) -> str:
+    raw = (source_type or "Other").strip()
+    if not raw:
+        return "Other"
+    mapping = {s.lower(): s for s in PERSONAL_SENTENCE_SOURCES}
+    if raw.lower() not in mapping:
+        raise ValueError(f"Source must be one of {PERSONAL_SENTENCE_SOURCES}, got {source_type!r}")
+    return mapping[raw.lower()]
+
+
+def _decode_personal_sentence(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item["is_favorite"] = bool(item["is_favorite"])
+    return item
+
+
+def add_personal_sentence(
+    german_text: str,
+    english_translation: str = "",
+    source_type: str = "Other",
+    source_url: str = "",
+    level: str = "Unknown",
+    notes: str = "",
+    is_favorite: bool = False,
+    db_path: Path | str | None = None,
+) -> int:
+    """Insert a personal German sentence, preventing duplicate entries."""
+    german_clean = " ".join(german_text.strip().split())
+    if not german_clean:
+        raise ValueError("German sentence is required.")
+
+    valid_level = _validate_personal_level(level)
+    valid_source = _validate_personal_source(source_type)
+
+    with get_connection(db_path) as conn:
+        dup = conn.execute(
+            "SELECT id FROM personal_sentences WHERE LOWER(TRIM(german_text)) = LOWER(?) LIMIT 1",
+            (german_clean,),
+        ).fetchone()
+        if dup:
+            raise ValueError("This German sentence is already saved in your library.")
+
+        cursor = conn.execute(
+            """
+            INSERT INTO personal_sentences (
+                german_text, english_translation, source_type, source_url, level, notes, is_favorite
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                german_clean,
+                english_translation.strip(),
+                valid_source,
+                source_url.strip(),
+                valid_level,
+                notes.strip(),
+                1 if is_favorite else 0,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+
+def get_personal_sentence(
+    sentence_id: int,
+    db_path: Path | str | None = None,
+) -> dict | None:
+    """Fetch a single personal sentence by ID."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT id, german_text, english_translation, source_type, source_url,
+                   level, notes, is_favorite, created_at, updated_at, last_reviewed_at
+            FROM personal_sentences
+            WHERE id = ?
+            """,
+            (sentence_id,),
+        ).fetchone()
+        return _decode_personal_sentence(row) if row else None
+
+
+def list_personal_sentences(
+    search: str = "",
+    level: str = "All",
+    source_type: str = "All",
+    favorites_only: bool = False,
+    sort_order: str = "newest",
+    db_path: Path | str | None = None,
+) -> list[dict]:
+    """List personal sentences filtered by search, level, source, favorite status, and sort order."""
+    clauses: list[str] = []
+    params: list[str] = []
+
+    if favorites_only:
+        clauses.append("is_favorite = 1")
+
+    if level and level != "All":
+        clauses.append("level = ?")
+        params.append(_validate_personal_level(level))
+
+    if source_type and source_type != "All":
+        clauses.append("source_type = ?")
+        params.append(_validate_personal_source(source_type))
+
+    query = search.strip()
+    if query:
+        like = f"%{query}%"
+        clauses.append("(german_text LIKE ? OR english_translation LIKE ? OR notes LIKE ?)")
+        params.extend([like, like, like])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    order_sql = "ORDER BY created_at ASC, id ASC" if sort_order == "oldest" else "ORDER BY created_at DESC, id DESC"
+
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT id, german_text, english_translation, source_type, source_url,
+                   level, notes, is_favorite, created_at, updated_at, last_reviewed_at
+            FROM personal_sentences
+            {where_sql}
+            {order_sql}
+            """,
+            params,
+        ).fetchall()
+        return [_decode_personal_sentence(row) for row in rows]
+
+
+def update_personal_sentence(
+    sentence_id: int,
+    german_text: str,
+    english_translation: str = "",
+    source_type: str = "Other",
+    source_url: str = "",
+    level: str = "Unknown",
+    notes: str = "",
+    is_favorite: bool | None = None,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Update an existing personal sentence. Returns True if a row was updated."""
+    german_clean = " ".join(german_text.strip().split())
+    if not german_clean:
+        raise ValueError("German sentence is required.")
+
+    valid_level = _validate_personal_level(level)
+    valid_source = _validate_personal_source(source_type)
+
+    with get_connection(db_path) as conn:
+        dup = conn.execute(
+            "SELECT id FROM personal_sentences WHERE LOWER(TRIM(german_text)) = LOWER(?) AND id != ? LIMIT 1",
+            (german_clean, sentence_id),
+        ).fetchone()
+        if dup:
+            raise ValueError("Another saved sentence already has this exact German text.")
+
+        if is_favorite is None:
+            cursor = conn.execute(
+                """
+                UPDATE personal_sentences
+                SET german_text = ?,
+                    english_translation = ?,
+                    source_type = ?,
+                    source_url = ?,
+                    level = ?,
+                    notes = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    german_clean,
+                    english_translation.strip(),
+                    valid_source,
+                    source_url.strip(),
+                    valid_level,
+                    notes.strip(),
+                    sentence_id,
+                ),
+            )
+        else:
+            cursor = conn.execute(
+                """
+                UPDATE personal_sentences
+                SET german_text = ?,
+                    english_translation = ?,
+                    source_type = ?,
+                    source_url = ?,
+                    level = ?,
+                    notes = ?,
+                    is_favorite = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (
+                    german_clean,
+                    english_translation.strip(),
+                    valid_source,
+                    source_url.strip(),
+                    valid_level,
+                    notes.strip(),
+                    1 if is_favorite else 0,
+                    sentence_id,
+                ),
+            )
+        return cursor.rowcount > 0
+
+
+def set_personal_sentence_favorite(
+    sentence_id: int,
+    is_favorite: bool,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Mark or unmark a personal sentence as a favorite."""
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE personal_sentences
+            SET is_favorite = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (1 if is_favorite else 0, sentence_id),
+        )
+        return cursor.rowcount > 0
+
+
+def mark_personal_sentence_reviewed(
+    sentence_id: int,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Update last_reviewed_at timestamp when a user practices a personal sentence."""
+    with get_connection(db_path) as conn:
+        cursor = conn.execute(
+            """
+            UPDATE personal_sentences
+            SET last_reviewed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (sentence_id,),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_personal_sentence(
+    sentence_id: int,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Delete a personal sentence by ID."""
+    with get_connection(db_path) as conn:
+        cursor = conn.execute("DELETE FROM personal_sentences WHERE id = ?", (sentence_id,))
+        return cursor.rowcount > 0
+
+
+# ---------------------------------------------------------------------------
+# Learning Progress & Dashboard Statistics
+# ---------------------------------------------------------------------------
+
+def get_learning_stats(
+    daily_goal: int = 10,
+    db_path: Path | str | None = None,
+) -> dict:
+    """Compute real educational statistics for the Dashboard and Progress views."""
+    goal = max(1, int(daily_goal))
+    with get_connection(db_path) as conn:
+        vocab_total = int(conn.execute("SELECT COUNT(*) FROM vocabulary").fetchone()[0])
+        vocab_levels_rows = conn.execute(
+            "SELECT level, COUNT(*) AS cnt FROM vocabulary GROUP BY level"
+        ).fetchall()
+        vocab_by_level = {row["level"]: int(row["cnt"]) for row in vocab_levels_rows}
+
+        ps_total = int(conn.execute("SELECT COUNT(*) FROM personal_sentences").fetchone()[0])
+        ps_favorites = int(
+            conn.execute("SELECT COUNT(*) FROM personal_sentences WHERE is_favorite = 1").fetchone()[0]
+        )
+        ps_levels_rows = conn.execute(
+            "SELECT level, COUNT(*) AS cnt FROM personal_sentences GROUP BY level"
+        ).fetchall()
+        personal_by_level = {row["level"]: int(row["cnt"]) for row in ps_levels_rows}
+
+        fav_challenges = int(
+            conn.execute("SELECT COUNT(*) FROM sentences WHERE is_favorite = 1").fetchone()[0]
+        )
+
+        attempts_total = int(conn.execute("SELECT COUNT(*) FROM attempts").fetchone()[0])
+        attempts_today = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM attempts WHERE date(created_at, 'localtime') = date('now', 'localtime')"
+            ).fetchone()[0]
+        )
+        ps_reviewed_today = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM personal_sentences WHERE last_reviewed_at IS NOT NULL "
+                "AND date(last_reviewed_at, 'localtime') = date('now', 'localtime')"
+            ).fetchone()[0]
+        )
+
+        avg_row = conn.execute(
+            "SELECT AVG(score) AS avg_score, "
+            "SUM(CASE WHEN verdict = 'correct' THEN 1 ELSE 0 END) AS correct_cnt "
+            "FROM attempts"
+        ).fetchone()
+        avg_score_all = round(float(avg_row["avg_score"] or 0.0)) if attempts_total else 0
+        correct_rate = (
+            round((int(avg_row["correct_cnt"] or 0) / attempts_total) * 100)
+            if attempts_total
+            else 0
+        )
+
+        avg_today_row = conn.execute(
+            "SELECT AVG(score) AS avg_score FROM attempts "
+            "WHERE date(created_at, 'localtime') = date('now', 'localtime')"
+        ).fetchone()
+        avg_score_today = (
+            round(float(avg_today_row["avg_score"] or 0.0)) if attempts_today else 0
+        )
+
+        # Active study days for streak calculation
+        day_rows = conn.execute(
+            """
+            SELECT DISTINCT d FROM (
+                SELECT date(created_at, 'localtime') AS d FROM attempts
+                UNION
+                SELECT date(last_reviewed_at, 'localtime') AS d FROM personal_sentences
+                WHERE last_reviewed_at IS NOT NULL
+            )
+            WHERE d IS NOT NULL
+            ORDER BY d DESC
+            """
+        ).fetchall()
+        active_days = [row["d"] for row in day_rows]
+
+        recent_vocab = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, german, english, grammar_info, level, created_at "
+                "FROM vocabulary ORDER BY updated_at DESC, id DESC LIMIT 4"
+            ).fetchall()
+        ]
+        recent_personal = [
+            _decode_personal_sentence(r)
+            for r in conn.execute(
+                "SELECT id, german_text, english_translation, source_type, source_url, "
+                "level, notes, is_favorite, created_at, updated_at, last_reviewed_at "
+                "FROM personal_sentences ORDER BY created_at DESC, id DESC LIMIT 4"
+            ).fetchall()
+        ]
+        recent_favorites = [
+            _decode_personal_sentence(r)
+            for r in conn.execute(
+                "SELECT id, german_text, english_translation, source_type, source_url, "
+                "level, notes, is_favorite, created_at, updated_at, last_reviewed_at "
+                "FROM personal_sentences WHERE is_favorite = 1 "
+                "ORDER BY updated_at DESC, id DESC LIMIT 4"
+            ).fetchall()
+        ]
+
+    # Compute consecutive streak ending today or yesterday
+    from datetime import date, timedelta
+
+    streak_days = 0
+    if active_days:
+        day_set = set(active_days)
+        cursor_day = date.today()
+        if cursor_day.isoformat() not in day_set:
+            cursor_day = cursor_day - timedelta(days=1)
+        while cursor_day.isoformat() in day_set:
+            streak_days += 1
+            cursor_day = cursor_day - timedelta(days=1)
+
+    today_activity = attempts_today + ps_reviewed_today
+    return {
+        "daily_goal": goal,
+        "today_activity": today_activity,
+        "attempts_today": attempts_today,
+        "personal_reviewed_today": ps_reviewed_today,
+        "attempts_total": attempts_total,
+        "avg_score_today": avg_score_today,
+        "avg_score_all": avg_score_all,
+        "correct_rate": correct_rate,
+        "streak_days": streak_days,
+        "vocab_total": vocab_total,
+        "vocab_by_level": vocab_by_level,
+        "personal_total": ps_total,
+        "personal_favorites": ps_favorites,
+        "personal_by_level": personal_by_level,
+        "favorite_challenges": fav_challenges,
+        "recent_vocab": recent_vocab,
+        "recent_personal": recent_personal,
+        "recent_favorites": recent_favorites,
+    }
 

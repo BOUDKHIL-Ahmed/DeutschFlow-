@@ -10,7 +10,14 @@ import asyncio
 import io
 from typing import Literal
 
-import edge_tts
+try:
+    import edge_tts
+except ImportError:  # pragma: no cover - optional runtime dependency
+    edge_tts = None  # type: ignore[assignment]
+
+
+class TTSServiceError(Exception):
+    """Raised when German TTS synthesis cannot be completed."""
 
 VOICES: dict[str, str] = {
     "female": "de-DE-KatjaNeural",
@@ -37,6 +44,8 @@ async def synthesize(
     """
     if not text or not text.strip():
         return b""
+    if edge_tts is None:
+        raise TTSServiceError("edge-tts is not installed. Run: pip install edge-tts")
 
     buf = io.BytesIO()
     communicate = edge_tts.Communicate(text.strip(), voice, rate=rate)
@@ -58,15 +67,11 @@ def synthesize_sync(
 ) -> bytes:
     """Synchronous wrapper for use in non-async contexts (e.g. Streamlit)."""
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # Inside an already-running event loop (e.g. Jupyter / Streamlit
-            # running under its own loop): run in a thread executor instead.
-            import concurrent.futures
+        asyncio.get_running_loop()
+        import concurrent.futures
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(asyncio.run, synthesize(text, voice, rate))
-                return future.result(timeout=30)
-        return loop.run_until_complete(synthesize(text, voice, rate))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(asyncio.run, synthesize(text, voice, rate))
+            return future.result(timeout=30)
     except RuntimeError:
         return asyncio.run(synthesize(text, voice, rate))

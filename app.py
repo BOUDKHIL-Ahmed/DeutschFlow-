@@ -20,316 +20,307 @@ from ai_service import (
     save_api_settings,
 )
 from db import (
+    PERSONAL_SENTENCE_LEVELS,
+    PERSONAL_SENTENCE_SOURCES,
     VALID_LEVELS,
+    add_personal_sentence,
     add_vocabulary,
     create_sentence,
+    delete_personal_sentence,
     delete_vocab_link,
     delete_vocabulary,
+    get_learning_stats,
+    get_personal_sentence,
     get_recent_sentences_for_vocab,
     get_sentence,
     get_vocab_graph,
     get_vocabulary,
     init_db,
     list_favorite_sentences,
+    list_personal_sentences,
     list_vocabulary,
+    mark_personal_sentence_reviewed,
     recognize_local_vocab_links,
     save_attempt,
+    set_personal_sentence_favorite,
     set_sentence_favorite,
+    update_personal_sentence,
     update_vocabulary,
     upsert_vocab_link,
 )
+from tts_service import TTSServiceError, synthesize_sync
 
 # ---------------------------------------------------------------------------
 # Page setup & minimalist dark styling
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
-    page_title="DeutschFlow",
+    page_title="DeutschFlow — Personal German Studio",
     page_icon="🇩🇪",
-    layout="centered",
-    initial_sidebar_state="collapsed",
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-CUSTOM_CSS = """
+def _inject_theme_css(theme: str = "light") -> None:
+    if theme == "dark":
+        tokens = """
+        --df-bg: #161916;
+        --df-surface: #202420;
+        --df-surface-muted: #2A2F2A;
+        --df-border: #313731;
+        --df-border-strong: #434B43;
+        --df-text: #F2F0EA;
+        --df-text-secondary: #A2A8A1;
+        --df-accent: #529978;
+        --df-accent-hover: #63AC8A;
+        --df-accent-soft: rgba(82, 153, 120, 0.16);
+        --df-accent-fg: #0F1713;
+        """
+    else:
+        tokens = """
+        --df-bg: #F8F7F3;
+        --df-surface: #FFFFFF;
+        --df-surface-muted: #EFECE4;
+        --df-border: #E5E2D9;
+        --df-border-strong: #D0CBC0;
+        --df-text: #242824;
+        --df-text-secondary: #686E68;
+        --df-accent: #285943;
+        --df-accent-hover: #1E4634;
+        --df-accent-soft: #E5EFEA;
+        --df-accent-fg: #FFFFFF;
+        """
+
+    css = f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-:root {
-    --df-bg: #F3EFE6;
-    --df-surface: #FAF7F0;
-    --df-surface-muted: #EAE4D7;
-    --df-border: #E2DCCE;
-    --df-border-strong: #D3CCB9;
-    --df-text: #1F241E;
-    --df-text-secondary: #787368;
-    --df-accent: #2F3E2E;
-    --df-accent-hover: #3B4D39;
-    --df-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", sans-serif;
-}
+:root {{
+    {tokens}
+    --df-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+}}
 
-html, body, [data-testid="stAppViewContainer"], .stApp {
+html, body, [data-testid="stAppViewContainer"], .stApp {{
     background-color: var(--df-bg) !important;
     color: var(--df-text) !important;
     font-family: var(--df-sans) !important;
     -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-}
+}}
 
-#MainMenu, footer {
+[data-testid="stSidebar"] {{
+    background-color: var(--df-surface) !important;
+    border-right: 1px solid var(--df-border) !important;
+}}
+
+#MainMenu, footer {{
     visibility: hidden;
-}
+}}
 
-[data-testid="stHeader"] {
+[data-testid="stHeader"] {{
     background: transparent !important;
-}
+}}
 
-.block-container {
-    max-width: 700px;
-    padding-top: 1.5rem;
+.block-container {{
+    max-width: 920px;
+    padding-top: 1.6rem;
     padding-bottom: 3.5rem;
-}
+}}
 
-.df-title {
+.df-title {{
     font-family: var(--df-sans) !important;
-    font-size: 1.85rem;
+    font-size: 1.75rem;
     font-weight: 700;
     letter-spacing: -0.025em;
     color: var(--df-text);
     margin: 0;
-    line-height: 1.15;
-}
+    line-height: 1.2;
+}}
 
-.df-subtitle {
+.df-subtitle {{
     font-family: var(--df-sans);
-    font-size: 0.9rem;
+    font-size: 0.92rem;
     color: var(--df-text-secondary);
-    margin: 0.2rem 0 1.2rem 0;
-}
+    margin: 0.25rem 0 1.2rem 0;
+}}
 
-.df-card {
+.df-card {{
     background: var(--df-surface);
     border: 1px solid var(--df-border);
-    border-radius: 22px;
-    padding: 1.15rem 1.35rem;
-    margin: 0.75rem 0;
-    box-shadow: 0 2px 10px rgba(47, 62, 46, 0.04);
-}
+    border-radius: 16px;
+    padding: 1.1rem 1.3rem;
+    margin: 0.65rem 0;
+    box-shadow: 0 1px 3px rgba(36, 40, 36, 0.04);
+}}
 
-.df-prompt-card {
+.df-prompt-card {{
     background: var(--df-surface);
     border: 1px solid var(--df-border);
-    border-radius: 24px;
-    padding: 1.45rem 1.6rem;
-    margin: 0.95rem 0 1.1rem 0;
-    box-shadow: 0 4px 18px rgba(47, 62, 46, 0.06);
-}
+    border-left: 4px solid var(--df-accent);
+    border-radius: 16px;
+    padding: 1.3rem 1.5rem;
+    margin: 0.85rem 0 1rem 0;
+    box-shadow: 0 4px 16px rgba(36, 40, 36, 0.05);
+}}
 
-.df-prompt-text {
+.df-prompt-text {{
     font-family: var(--df-sans);
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     line-height: 1.5;
     font-weight: 500;
     color: var(--df-text);
-    margin: 0.5rem 0 0 0;
+    margin: 0.45rem 0 0 0;
     letter-spacing: -0.012em;
-}
+}}
 
-.df-meta {
+.df-meta {{
     font-size: 0.8rem;
     color: var(--df-text-secondary);
     font-weight: 500;
-}
+}}
 
-.df-badge {
+.df-badge {{
     display: inline-block;
-    padding: 0.22rem 0.72rem;
+    padding: 0.2rem 0.65rem;
     border-radius: 999px;
-    font-size: 0.75rem;
-    font-weight: 600;
-    background: var(--df-accent);
-    color: #FAF7F0;
-    border: 1px solid var(--df-accent);
+    font-size: 0.73rem;
+    font-weight: 700;
+    background: var(--df-accent-soft);
+    color: var(--df-accent);
+    border: 1px solid transparent;
     margin-right: 0.4rem;
-}
+}}
 
-.df-badge-green {
-    background: #E2EFE2;
-    color: #244D29;
-    border-color: #C3D9C4;
-}
+.df-badge-green {{ background: #E3F0E7; color: #1F5134; }}
+.df-badge-amber {{ background: #F8EED8; color: #7D5210; }}
+.df-badge-red {{ background: #F9E4E2; color: #8E2A23; }}
 
-.df-badge-amber {
-    background: #F6ECD6;
-    color: #785012;
-    border-color: #E3CE9E;
-}
-
-.df-badge-red {
-    background: #F4E0DE;
-    color: #842B25;
-    border-color: #DFBCB8;
-}
-
-.df-vocab-target {
-    font-size: 1.06rem;
-    font-weight: 600;
+.df-vocab-target {{
+    font-size: 1.08rem;
+    font-weight: 700;
     color: var(--df-text);
-    letter-spacing: -0.01em;
-}
+}}
 
-.df-vocab-meaning {
+.df-vocab-meaning {{
     color: var(--df-text-secondary);
     font-size: 0.92rem;
     line-height: 1.45;
-}
+}}
 
-.df-corrected {
-    background: var(--df-surface);
+.df-corrected {{
+    background: var(--df-bg);
     border: 1px solid var(--df-border-strong);
-    border-radius: 18px;
-    padding: 1rem 1.2rem;
-    font-size: 1.12rem;
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
+    font-size: 1.08rem;
     line-height: 1.48;
-    font-weight: 500;
-    color: var(--df-text);
-    margin: 0.4rem 0 0.95rem 0;
-}
-
-.df-section-label {
-    font-size: 0.75rem;
     font-weight: 600;
+    color: var(--df-text);
+    margin: 0.4rem 0 0.9rem 0;
+}}
+
+.df-section-label {{
+    font-size: 0.72rem;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--df-text-secondary);
     margin-bottom: 0.25rem;
-}
+}}
 
-/* Pill-shaped Segmented Navigation (matching reference switcher) */
-[data-testid="stSegmentedControl"] > div {
-    background: var(--df-surface-muted) !important;
-    border: none !important;
-    border-radius: 999px !important;
-    padding: 4px !important;
-}
+.df-stat-box {{
+    background: var(--df-surface);
+    border: 1px solid var(--df-border);
+    border-radius: 14px;
+    padding: 0.95rem 1.1rem;
+}}
 
-[data-testid="stSegmentedControl"] button {
-    border-radius: 999px !important;
-    font-family: var(--df-sans) !important;
-    font-weight: 600 !important;
-    font-size: 0.88rem !important;
-    color: var(--df-text-secondary) !important;
-    border: none !important;
-    transition: all 0.16s ease !important;
-}
+.df-stat-val {{
+    font-size: 1.55rem;
+    font-weight: 700;
+    color: var(--df-text);
+    line-height: 1.2;
+    margin: 0.15rem 0;
+}}
 
-[data-testid="stSegmentedControl"] button[aria-checked="true"],
-[data-testid="stSegmentedControl"] button[data-selected="true"] {
-    background: var(--df-accent) !important;
-    color: #FFFFFF !important;
-}
+.df-progress-track {{
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--df-surface-muted);
+    overflow: hidden;
+    margin-top: 0.45rem;
+}}
 
-/* Pill buttons matching reference UI */
+.df-progress-fill {{
+    height: 100%;
+    border-radius: 999px;
+    background: var(--df-accent);
+}}
+
 div.stButton > button,
-div.stFormSubmitButton > button {
-    border-radius: 999px !important;
+div.stFormSubmitButton > button {{
+    border-radius: 10px !important;
     font-family: var(--df-sans) !important;
     font-weight: 600 !important;
     font-size: 0.88rem !important;
-    padding: 0.5rem 1.15rem !important;
-    transition: transform 0.12s ease, background-color 0.16s ease, box-shadow 0.16s ease !important;
-}
+    padding: 0.45rem 1rem !important;
+    transition: transform 0.1s ease, background-color 0.15s ease !important;
+}}
 
 div.stButton > button[kind="primary"],
-div.stFormSubmitButton > button[kind="primary"] {
+div.stFormSubmitButton > button[kind="primary"] {{
     background-color: var(--df-accent) !important;
     border: 1px solid var(--df-accent) !important;
-    color: #FFFFFF !important;
-    box-shadow: 0 4px 12px rgba(47, 62, 46, 0.18) !important;
-}
+    color: var(--df-accent-fg) !important;
+}}
 
 div.stButton > button[kind="primary"]:hover,
-div.stFormSubmitButton > button[kind="primary"]:hover {
+div.stFormSubmitButton > button[kind="primary"]:hover {{
     background-color: var(--df-accent-hover) !important;
     border-color: var(--df-accent-hover) !important;
-}
+}}
 
 div.stButton > button[kind="secondary"],
-div.stFormSubmitButton > button[kind="secondary"] {
+div.stFormSubmitButton > button[kind="secondary"] {{
     background-color: var(--df-surface) !important;
     border: 1px solid var(--df-border) !important;
     color: var(--df-text) !important;
-}
+}}
 
 div.stButton > button[kind="secondary"]:hover,
-div.stFormSubmitButton > button[kind="secondary"]:hover {
+div.stFormSubmitButton > button[kind="secondary"]:hover {{
     background-color: var(--df-surface-muted) !important;
-}
+}}
 
-div.stButton > button:active,
-div.stFormSubmitButton > button:active {
-    transform: scale(0.985);
-}
-
-/* Pill inputs, rounded textareas & dropdowns */
-[data-testid="stTextInput"] input {
+[data-testid="stTextInput"] input,
+[data-baseweb="select"] > div {{
     background-color: var(--df-surface) !important;
     border: 1px solid var(--df-border) !important;
-    border-radius: 999px !important;
-    padding-left: 1rem !important;
-    padding-right: 1rem !important;
+    border-radius: 10px !important;
     color: var(--df-text) !important;
-    font-family: var(--df-sans) !important;
-}
+}}
 
-[data-baseweb="select"] > div {
+[data-testid="stTextArea"] textarea {{
     background-color: var(--df-surface) !important;
     border: 1px solid var(--df-border) !important;
-    border-radius: 999px !important;
+    border-radius: 12px !important;
     color: var(--df-text) !important;
-    font-family: var(--df-sans) !important;
-}
+}}
 
-[data-testid="stTextArea"] textarea {
-    background-color: var(--df-surface) !important;
-    border: 1px solid var(--df-border) !important;
-    border-radius: 20px !important;
-    padding: 0.9rem 1.05rem !important;
-    color: var(--df-text) !important;
-    font-family: var(--df-sans) !important;
-}
-
-[data-testid="stTextArea"] textarea:focus,
-[data-testid="stTextInput"] input:focus {
-    border-color: var(--df-accent) !important;
-    box-shadow: 0 0 0 2px rgba(47, 62, 46, 0.14) !important;
-}
-
-[data-testid="stExpander"] {
-    background-color: var(--df-surface) !important;
-    border: 1px solid var(--df-border) !important;
-    border-radius: 20px !important;
-    overflow: hidden;
-}
-
-[data-testid="stVerticalBlockBorderWrapper"] {
-    border-radius: 20px !important;
+[data-testid="stExpander"],
+[data-testid="stVerticalBlockBorderWrapper"],
+[data-testid="stForm"] {{
+    border-radius: 16px !important;
     border-color: var(--df-border) !important;
     background-color: var(--df-surface) !important;
-}
+}}
 
-[data-testid="stForm"] {
-    border-radius: 22px !important;
+hr {{
     border-color: var(--df-border) !important;
-    background-color: var(--df-surface) !important;
-}
-
-hr {
-    border-color: var(--df-border) !important;
-}
+}}
 </style>
 """
-
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+    st.markdown(css, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -338,8 +329,10 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 def _init_session_state() -> None:
     defaults = {
-        "nav_page": "Practice",
+        "nav_page": "Dashboard",
         "pending_nav": None,
+        "df_theme": "light",
+        "df_daily_goal": 10,
         "selected_vocab_id": None,
         "pending_vocab_id": None,
         "active_sentence_id": None,
@@ -527,6 +520,39 @@ def _verdict_badge(verdict: str) -> str:
     return '<span class="df-badge df-badge-red">Needs Work</span>'
 
 
+def _render_german_reader(text: str, key_prefix: str) -> None:
+    """Render Listen / Slow German audio buttons using edge-tts with browser speech fallback."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return
+    c1, c2, _ = st.columns([1.1, 1.0, 3.9])
+    play_normal = c1.button("🔊 Listen", key=f"{key_prefix}_tts_norm", use_container_width=True)
+    play_slow = c2.button("🐢 Slow", key=f"{key_prefix}_tts_slow", use_container_width=True)
+    if play_normal or play_slow:
+        rate = "-20%" if play_slow else "+0%"
+        try:
+            audio_bytes = synthesize_sync(cleaned, rate=rate)
+            if audio_bytes:
+                st.audio(audio_bytes, format="audio/mp3", autoplay=True)
+                return
+        except (TTSServiceError, Exception):
+            pass
+        js_text = json.dumps(cleaned)
+        js_rate = "0.78" if play_slow else "1.0"
+        components.html(
+            f"""<script>
+            if ('speechSynthesis' in window) {{
+              window.speechSynthesis.cancel();
+              const u = new SpeechSynthesisUtterance({js_text});
+              u.lang = 'de-DE';
+              u.rate = {js_rate};
+              window.speechSynthesis.speak(u);
+            }}
+            </script>""",
+            height=0,
+        )
+
+
 def _render_feedback_block(
     *,
     evaluation: dict,
@@ -571,6 +597,7 @@ def _render_feedback_block(
         f'<div class="df-corrected">{html.escape(evaluation["corrected_german"])}</div>',
         unsafe_allow_html=True,
     )
+    _render_german_reader(evaluation["corrected_german"], key_prefix=f"corr_{abs(hash(evaluation['corrected_german'])) % 100000}")
 
     with st.container(border=True):
         st.markdown("**Grammar explanations**")
@@ -589,8 +616,9 @@ def _render_feedback_block(
 
         if alternatives:
             st.markdown("**Alternative valid translations**")
-            for alt in alternatives:
+            for idx, alt in enumerate(alternatives):
                 st.markdown(f"- {alt}")
+                _render_german_reader(alt, key_prefix=f"alt_{idx}_{abs(hash(alt)) % 100000}")
 
 
 # ---------------------------------------------------------------------------
@@ -806,7 +834,318 @@ def render_practice_view() -> None:
         )
 
 
+def _render_personal_sentence_card(item: dict, key_prefix: str) -> None:
+    """Render a saved personal sentence card with favorite, edit, delete, and practice."""
+    is_fav = bool(item["is_favorite"])
+    meta_parts = [item["level"], item["source_type"]]
+    if item.get("created_at"):
+        meta_parts.append(f"Added {str(item['created_at'])[:10]}")
+    if item.get("last_reviewed_at"):
+        meta_parts.append(f"Reviewed {str(item['last_reviewed_at'])[:10]}")
+
+    url_html = ""
+    raw_url = (item.get("source_url") or "").strip()
+    if raw_url.startswith(("http://", "https://")):
+        safe_url = html.escape(raw_url, quote=True)
+        url_html = f' · <a href="{safe_url}" target="_blank" rel="noopener noreferrer">Source link ↗</a>'
+
+    english_html = (
+        f'<div class="df-vocab-meaning" style="margin-top:0.45rem;">{html.escape(item["english_translation"])}</div>'
+        if item.get("english_translation")
+        else ""
+    )
+    notes_html = (
+        f'<div class="df-meta" style="margin-top:0.35rem;">Note: {html.escape(item["notes"])}</div>'
+        if item.get("notes")
+        else ""
+    )
+
+    st.markdown(
+        f"""
+        <div class="df-card">
+            <div class="df-meta">
+                <span class="df-badge">{html.escape(item["level"])}</span>
+                {html.escape(" · ".join(meta_parts[1:]))}{url_html}
+            </div>
+            <p class="df-prompt-text" style="font-size:1.18rem;margin-top:0.45rem;">{html.escape(item["german_text"])}</p>
+            {english_html}
+            {notes_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _render_german_reader(item["german_text"], key_prefix=f"{key_prefix}_tts_{item['id']}")
+
+    c_fav, c_prac, c_edit, c_del = st.columns([1.0, 1.3, 1.0, 1.0])
+    with c_fav:
+        star_label = "★ Favorited" if is_fav else "☆ Favorite"
+        if st.button(star_label, key=f"{key_prefix}_fav_{item['id']}", use_container_width=True):
+            set_personal_sentence_favorite(item["id"], not is_fav)
+            st.rerun()
+    with c_prac:
+        if st.button("Practice", key=f"{key_prefix}_prac_{item['id']}", use_container_width=True):
+            st.session_state["ps_practice_id"] = item["id"]
+            st.session_state["ps_practice_eval"] = None
+            st.session_state["ps_practice_user_text"] = ""
+            prompt = (item.get("english_translation") or "").strip()
+            if prompt:
+                st.session_state["ps_practice_prompt"] = prompt
+                st.rerun()
+            else:
+                try:
+                    ai = _build_ai_service()
+                    with st.spinner("Generating English prompt..."):
+                        prompt = ai.generate_english_prompt_from_german(
+                            german_sentence=item["german_text"],
+                            level=item["level"],
+                        )
+                    st.session_state["ps_practice_prompt"] = prompt
+                    st.rerun()
+                except AIServiceError as exc:
+                    st.error(str(exc))
+    with c_edit:
+        if st.button("Edit", key=f"{key_prefix}_edit_{item['id']}", use_container_width=True):
+            st.session_state["ps_editing_id"] = (
+                None if st.session_state.get("ps_editing_id") == item["id"] else item["id"]
+            )
+            st.rerun()
+    with c_del:
+        if st.button("Delete", key=f"{key_prefix}_del_{item['id']}", use_container_width=True):
+            st.session_state["ps_confirm_delete_id"] = item["id"]
+            st.rerun()
+
+    if st.session_state.get("ps_confirm_delete_id") == item["id"]:
+        st.warning(f'Delete "{item["german_text"]}"? This cannot be undone.')
+        dc1, dc2, _ = st.columns([1.2, 1.2, 2.6])
+        with dc1:
+            if st.button("Confirm Delete", key=f"{key_prefix}_cdel_{item['id']}", type="primary", use_container_width=True):
+                delete_personal_sentence(item["id"])
+                st.session_state["ps_confirm_delete_id"] = None
+                if st.session_state.get("ps_practice_id") == item["id"]:
+                    st.session_state["ps_practice_id"] = None
+                st.toast("Sentence deleted.")
+                st.rerun()
+        with dc2:
+            if st.button("Cancel", key=f"{key_prefix}_ccl_{item['id']}", use_container_width=True):
+                st.session_state["ps_confirm_delete_id"] = None
+                st.rerun()
+
+    if st.session_state.get("ps_editing_id") == item["id"]:
+        with st.form(key=f"{key_prefix}_edit_form_{item['id']}"):
+            eg = st.text_area("German sentence *", value=item["german_text"], height=80)
+            ee = st.text_input("English translation (optional)", value=item["english_translation"])
+            ec1, ec2 = st.columns(2)
+            with ec1:
+                src_idx = (
+                    PERSONAL_SENTENCE_SOURCES.index(item["source_type"])
+                    if item["source_type"] in PERSONAL_SENTENCE_SOURCES
+                    else PERSONAL_SENTENCE_SOURCES.index("Other")
+                )
+                esrc = st.selectbox("Source", PERSONAL_SENTENCE_SOURCES, index=src_idx)
+            with ec2:
+                lvl_idx = (
+                    PERSONAL_SENTENCE_LEVELS.index(item["level"])
+                    if item["level"] in PERSONAL_SENTENCE_LEVELS
+                    else PERSONAL_SENTENCE_LEVELS.index("Unknown")
+                )
+                elvl = st.selectbox("Level", PERSONAL_SENTENCE_LEVELS, index=lvl_idx)
+            eurl = st.text_input("Source URL (optional)", value=item["source_url"])
+            enotes = st.text_input("Personal notes (optional)", value=item["notes"])
+            efav = st.checkbox("Favorite ★", value=is_fav)
+            sc1, sc2 = st.columns(2)
+            with sc1:
+                save_edit = st.form_submit_button("Save Changes", type="primary", use_container_width=True)
+            with sc2:
+                cancel_edit = st.form_submit_button("Cancel", use_container_width=True)
+            if save_edit:
+                try:
+                    update_personal_sentence(
+                        item["id"],
+                        german_text=eg,
+                        english_translation=ee,
+                        source_type=esrc,
+                        source_url=eurl,
+                        level=elvl,
+                        notes=enotes,
+                        is_favorite=efav,
+                    )
+                    st.session_state["ps_editing_id"] = None
+                    st.success("Sentence updated.")
+                    st.rerun()
+                except ValueError as exc:
+                    st.warning(str(exc))
+            if cancel_edit:
+                st.session_state["ps_editing_id"] = None
+                st.rerun()
+
+
+def render_my_sentences_view() -> None:
+    with st.expander("Add new sentence", expanded=False):
+        with st.form("add_personal_sentence_form", clear_on_submit=True):
+            german_text = st.text_area(
+                "German sentence *",
+                height=85,
+                placeholder="e.g. Die Bundesregierung hat neue Maßnahmen angekündigt.",
+            )
+            english_translation = st.text_input(
+                "English translation (optional)",
+                placeholder="e.g. The federal government has announced new measures.",
+            )
+            c1, c2 = st.columns(2)
+            with c1:
+                source_type = st.selectbox("Source", PERSONAL_SENTENCE_SOURCES, index=PERSONAL_SENTENCE_SOURCES.index("Other"))
+            with c2:
+                level = st.selectbox("Vocabulary level", PERSONAL_SENTENCE_LEVELS, index=PERSONAL_SENTENCE_LEVELS.index("Unknown"))
+            source_url = st.text_input("Source URL (optional)", placeholder="https://...")
+            notes = st.text_input("Personal notes (optional)", placeholder="Where you heard it or grammar note")
+            is_fav = st.checkbox("Mark as Favorite ★", value=False)
+            submitted = st.form_submit_button("Save Sentence", type="primary")
+            if submitted:
+                try:
+                    add_personal_sentence(
+                        german_text=german_text,
+                        english_translation=english_translation,
+                        source_type=source_type,
+                        source_url=source_url,
+                        level=level,
+                        notes=notes,
+                        is_favorite=is_fav,
+                    )
+                    st.success("Sentence saved to My Sentences.")
+                    st.rerun()
+                except ValueError as exc:
+                    st.warning(str(exc))
+
+    # Active Practice Exercise for a personal sentence
+    practice_id = st.session_state.get("ps_practice_id")
+    if practice_id:
+        p_item = get_personal_sentence(practice_id)
+        if p_item:
+            prompt_text = st.session_state.get("ps_practice_prompt") or p_item["english_translation"]
+            st.markdown(
+                f"""
+                <div class="df-prompt-card">
+                    <div class="df-meta">Practice My Sentence · {html.escape(p_item["level"])} · {html.escape(p_item["source_type"])}</div>
+                    <p class="df-prompt-text">{html.escape(prompt_text)}</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            with st.form(key=f"ps_practice_form_{p_item['id']}"):
+                attempt = st.text_area("Your German translation", height=100, placeholder="Write your German translation here...")
+                pc1, pc2 = st.columns([3, 1])
+                with pc1:
+                    check_btn = st.form_submit_button("Check Translation", type="primary", use_container_width=True)
+                with pc2:
+                    close_btn = st.form_submit_button("Close", use_container_width=True)
+            if close_btn:
+                st.session_state["ps_practice_id"] = None
+                st.session_state["ps_practice_eval"] = None
+                st.rerun()
+            if check_btn:
+                cleaned = attempt.strip()
+                if not cleaned:
+                    st.warning("Please enter a German translation.")
+                else:
+                    try:
+                        ai = _build_ai_service()
+                        eval_level = p_item["level"] if p_item["level"] in VALID_LEVELS else "B1"
+                        with st.spinner("Evaluating translation..."):
+                            res = ai.evaluate_translation(
+                                english_prompt=prompt_text,
+                                user_translation=cleaned,
+                                target_german=p_item["german_text"],
+                                target_english=prompt_text,
+                                target_grammar_info=p_item["notes"] or "Personal saved sentence",
+                                reference_german=p_item["german_text"],
+                                level=eval_level,
+                            )
+                        mark_personal_sentence_reviewed(p_item["id"])
+                        st.session_state["ps_practice_eval"] = {
+                            "verdict": res.verdict,
+                            "grammar_correct": res.grammar_correct,
+                            "semantic_accurate": res.semantic_accurate,
+                            "grammar_summary": res.grammar_summary,
+                            "semantic_summary": res.semantic_summary,
+                            "score": res.score,
+                            "corrected_german": res.corrected_german,
+                            "grammar_feedback": res.grammar_feedback,
+                            "word_order_feedback": res.word_order_feedback,
+                            "natural_expressions": res.natural_expressions,
+                            "alternatives": res.alternatives,
+                        }
+                        st.session_state["ps_practice_user_text"] = cleaned
+                        st.rerun()
+                    except AIServiceError as exc:
+                        st.error(str(exc))
+
+            if st.session_state.get("ps_practice_eval"):
+                _render_feedback_block(
+                    evaluation=st.session_state["ps_practice_eval"],
+                    reference_german=p_item["german_text"],
+                    user_translation=st.session_state.get("ps_practice_user_text", ""),
+                )
+            st.divider()
+
+    # Filters & Search
+    f1, f2, f3, f4 = st.columns([2.2, 1.1, 1.1, 1.1])
+    with f1:
+        search = st.text_input("Search sentences", placeholder="Search German or English...", key="ps_search")
+    with f2:
+        level_filter = st.selectbox("Level", ["All", *PERSONAL_SENTENCE_LEVELS], key="ps_level_filter")
+    with f3:
+        source_filter = st.selectbox("Source", ["All", *PERSONAL_SENTENCE_SOURCES], key="ps_source_filter")
+    with f4:
+        sort_choice = st.selectbox("Sort", ["Newest", "Oldest"], key="ps_sort")
+
+    fav_only = st.checkbox("Show Favorites only ★", value=False, key="ps_fav_only")
+
+    items = list_personal_sentences(
+        search=search,
+        level=level_filter,
+        source_type=source_filter,
+        favorites_only=fav_only,
+        sort_order="oldest" if sort_choice == "Oldest" else "newest",
+    )
+    st.caption(f"{len(items)} saved sentence{'s' if len(items) != 1 else ''}")
+
+    if not items:
+        st.info("No saved sentences found. Use **Add new sentence** above to save a German sentence.")
+        return
+
+    for item in items:
+        _render_personal_sentence_card(item, key_prefix="ps")
+
+
 def render_favorites_view() -> None:
+    fav_tab = st.segmented_control(
+        "Favorites section",
+        options=["AI Challenges", "★ My Sentences"],
+        default="AI Challenges",
+        key="fav_subtab",
+        label_visibility="collapsed",
+    )
+    if fav_tab == "★ My Sentences":
+        col_search, col_level = st.columns([3, 1])
+        with col_search:
+            search = st.text_input("Search favorite sentences", placeholder="Search German or English...", key="fav_ps_search")
+        with col_level:
+            level_filter = st.selectbox("Level", ["All", *PERSONAL_SENTENCE_LEVELS], key="fav_ps_level")
+        fav_items = list_personal_sentences(
+            search=search,
+            level=level_filter,
+            favorites_only=True,
+            sort_order="newest",
+        )
+        st.caption(f"{len(fav_items)} favorite personal sentence{'s' if len(fav_items) != 1 else ''}")
+        if not fav_items:
+            st.info("No favorite personal sentences yet. Star any sentence in **My Sentences**.")
+            return
+        for item in fav_items:
+            _render_personal_sentence_card(item, key_prefix="fav_ps")
+        return
+
     col_search, col_level = st.columns([3, 1])
     with col_search:
         search = st.text_input("Search favorites", placeholder="Search English, German, or context...", key="fav_search")
@@ -866,9 +1205,21 @@ def render_favorites_view() -> None:
             else:
                 st.markdown("**Reference German**")
                 st.write(item["reference_german"])
+                _render_german_reader(item["reference_german"], key_prefix=f"fav_ref_{item['id']}")
 
 
 def render_vocabulary_view() -> None:
+    vocab_mode = st.segmented_control(
+        "Vocabulary view",
+        options=["List", "Word Graph"],
+        default="List",
+        key="vocab_subview",
+        label_visibility="collapsed",
+    )
+    if vocab_mode == "Word Graph":
+        render_graph_view()
+        return
+
     existing_all = list_vocabulary()
 
     with st.expander("Add new word or expression", expanded=len(existing_all) == 0):
@@ -1305,42 +1656,251 @@ def render_graph_view() -> None:
                             st.rerun()
 
 
+def render_dashboard_view() -> None:
+    goal = int(st.session_state.get("df_daily_goal", 10))
+    stats = get_learning_stats(daily_goal=goal)
+
+    h_col1, h_col2 = st.columns([3.2, 1.3])
+    with h_col1:
+        st.markdown('<h1 class="df-title">Willkommen zurück</h1>', unsafe_allow_html=True)
+        st.markdown('<p class="df-subtitle">Your daily German study workspace.</p>', unsafe_allow_html=True)
+    with h_col2:
+        st.write("")
+        if st.button("Continue Studying", type="primary", use_container_width=True):
+            st.session_state["pending_nav"] = "Practice"
+            st.rerun()
+
+    pct = min(100, round((stats["today_activity"] / max(1, stats["daily_goal"])) * 100))
+    st.markdown(
+        f"""
+        <div class="df-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+                <div>
+                    <div class="df-section-label">Daily Learning Goal</div>
+                    <div style="font-size:1.05rem;"><strong>{stats['today_activity']}</strong> / {stats['daily_goal']} reviews today</div>
+                </div>
+                <span class="df-badge">{stats['streak_days']} day streak</span>
+            </div>
+            <div class="df-progress-track"><div class="df-progress-fill" style="width:{pct}%;"></div></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    s1, s2, s3, s4 = st.columns(4)
+    with s1:
+        st.markdown(
+            f'<div class="df-stat-box"><div class="df-meta">Vocabulary</div>'
+            f'<div class="df-stat-val">{stats["vocab_total"]}</div><div class="df-meta">saved expressions</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s2:
+        st.markdown(
+            f'<div class="df-stat-box"><div class="df-meta">My Sentences</div>'
+            f'<div class="df-stat-val">{stats["personal_total"]}</div><div class="df-meta">from real media</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s3:
+        avg_disp = f"{stats['avg_score_all']}%" if stats["attempts_total"] else "—"
+        st.markdown(
+            f'<div class="df-stat-box"><div class="df-meta">Avg. Score</div>'
+            f'<div class="df-stat-val">{avg_disp}</div><div class="df-meta">{stats["attempts_total"]} exercises</div></div>',
+            unsafe_allow_html=True,
+        )
+    with s4:
+        fav_total = stats["personal_favorites"] + stats["favorite_challenges"]
+        st.markdown(
+            f'<div class="df-stat-box"><div class="df-meta">Favorites</div>'
+            f'<div class="df-stat-val">{fav_total}</div><div class="df-meta">starred items</div></div>',
+            unsafe_allow_html=True,
+        )
+
+    st.write("")
+    c_left, c_right = st.columns(2)
+    with c_left:
+        with st.container(border=True):
+            st.markdown("**Recent Vocabulary**")
+            if not stats["recent_vocab"]:
+                st.caption("No vocabulary added yet.")
+            else:
+                for v in stats["recent_vocab"]:
+                    st.markdown(
+                        f'<div class="df-card" style="margin:0.4rem 0;padding:0.75rem 0.9rem;">'
+                        f'<span class="df-badge">{html.escape(v["level"])}</span>'
+                        f'<strong>{html.escape(v["german"])}</strong>'
+                        f'<div class="df-meta" style="margin-top:0.2rem;">{html.escape(v["english"])}</div></div>',
+                        unsafe_allow_html=True,
+                    )
+    with c_right:
+        with st.container(border=True):
+            st.markdown("**Recently Saved Sentences**")
+            if not stats["recent_personal"]:
+                st.caption("No personal sentences saved yet.")
+            else:
+                for s in stats["recent_personal"]:
+                    eng = f'<div class="df-meta" style="margin-top:0.2rem;">{html.escape(s["english_translation"])}</div>' if s["english_translation"] else ""
+                    st.markdown(
+                        f'<div class="df-card" style="margin:0.4rem 0;padding:0.75rem 0.9rem;">'
+                        f'<span class="df-badge">{html.escape(s["level"])}</span>'
+                        f'<span class="df-meta">{html.escape(s["source_type"])}</span>'
+                        f'<div style="font-weight:600;margin-top:0.25rem;">{html.escape(s["german_text"])}</div>{eng}</div>',
+                        unsafe_allow_html=True,
+                    )
+
+    with st.container(border=True):
+        st.markdown("**Favorite Sentences**")
+        if not stats["recent_favorites"]:
+            st.caption("Star sentences in My Sentences to pin them here.")
+        else:
+            for s in stats["recent_favorites"]:
+                st.markdown(
+                    f'<div class="df-card" style="margin:0.4rem 0;padding:0.75rem 0.9rem;">'
+                    f'<strong>★ {html.escape(s["german_text"])}</strong>'
+                    + (f'<div class="df-meta">{html.escape(s["english_translation"])}</div>' if s["english_translation"] else "")
+                    + "</div>",
+                    unsafe_allow_html=True,
+                )
+
+
+def render_progress_view() -> None:
+    goal = int(st.session_state.get("df_daily_goal", 10))
+    stats = get_learning_stats(daily_goal=goal)
+
+    st.markdown('<h1 class="df-title">Learning Progress</h1>', unsafe_allow_html=True)
+    st.markdown('<p class="df-subtitle">Track consistency, translation accuracy, and CEFR coverage.</p>', unsafe_allow_html=True)
+
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.metric("Study Streak", f"{stats['streak_days']}d")
+    with c2:
+        st.metric("Accuracy Rate", f"{stats['correct_rate']}%")
+    with c3:
+        st.metric("Average Score", f"{stats['avg_score_all']}%" if stats["attempts_total"] else "—")
+    with c4:
+        st.metric("Today's Reviews", f"{stats['today_activity']} / {stats['daily_goal']}")
+
+    st.write("")
+    col_v, col_p = st.columns(2)
+    with col_v:
+        with st.container(border=True):
+            st.markdown("**Vocabulary by CEFR Level**")
+            total_v = sum(stats["vocab_by_level"].values())
+            if not total_v:
+                st.caption("No vocabulary items yet.")
+            else:
+                for lvl in ("A2", "B1", "B2"):
+                    cnt = stats["vocab_by_level"].get(lvl, 0)
+                    pct = round((cnt / total_v) * 100)
+                    st.caption(f"{lvl} — {cnt} ({pct}%)")
+                    st.progress(pct / 100)
+    with col_p:
+        with st.container(border=True):
+            st.markdown("**My Sentences by CEFR Level**")
+            total_p = sum(stats["personal_by_level"].values())
+            if not total_p:
+                st.caption("No personal sentences yet.")
+            else:
+                for lvl in PERSONAL_SENTENCE_LEVELS:
+                    cnt = stats["personal_by_level"].get(lvl, 0)
+                    pct = round((cnt / total_p) * 100)
+                    st.caption(f"{lvl} — {cnt} ({pct}%)")
+                    st.progress(pct / 100)
+
+
+def render_settings_view() -> None:
+    st.markdown('<h1 class="df-title">Settings</h1>', unsafe_allow_html=True)
+    st.markdown('<p class="df-subtitle">Configure AI evaluation providers, daily study goal, and appearance.</p>', unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown("**Study & Appearance**")
+        c1, c2 = st.columns(2)
+        with c1:
+            new_goal = st.number_input("Daily review goal", min_value=1, max_value=100, value=int(st.session_state.get("df_daily_goal", 10)))
+            if new_goal != st.session_state.get("df_daily_goal"):
+                st.session_state["df_daily_goal"] = int(new_goal)
+        with c2:
+            theme_choice = st.selectbox(
+                "Color Theme",
+                ["light", "dark"],
+                index=0 if st.session_state.get("df_theme", "light") == "light" else 1,
+                format_func=lambda t: "Light (Warm Off-White)" if t == "light" else "Dark (Deep Charcoal)",
+            )
+            if theme_choice != st.session_state.get("df_theme"):
+                st.session_state["df_theme"] = theme_choice
+                st.rerun()
+
+    st.write("")
+    _render_api_status_if_needed()
+
+
 # ---------------------------------------------------------------------------
 # Entrypoint
 # ---------------------------------------------------------------------------
+
+_NAV_ITEMS = [
+    ("Dashboard", "⌂  Dashboard"),
+    ("Practice", "✎  Practice"),
+    ("Vocabulary", "▤  Vocabulary"),
+    ("My Sentences", "❝  My Sentences"),
+    ("Favorites", "★  Favorites"),
+    ("Progress", "◔  Progress"),
+    ("Settings", "⚙  Settings"),
+]
+
 
 def main() -> None:
     init_db()
     _init_session_state()
     _apply_pending_navigation()
+    _inject_theme_css(st.session_state.get("df_theme", "light"))
 
-    st.markdown('<h1 class="df-title">DeutschFlow</h1>', unsafe_allow_html=True)
-    st.markdown(
-        '<p class="df-subtitle">Personal German translation practice from your saved vocabulary.</p>',
-        unsafe_allow_html=True,
-    )
+    with st.sidebar:
+        st.markdown(
+            """
+            <div style="display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--df-border);margin-bottom:14px;">
+                <div style="width:36px;height:36px;border-radius:10px;background:var(--df-accent);color:var(--df-accent-fg);font-weight:700;display:flex;align-items:center;justify-content:center;">DF</div>
+                <div>
+                    <div style="font-weight:700;font-size:1.05rem;line-height:1.1;">DeutschFlow</div>
+                    <div style="font-size:0.75rem;color:var(--df-text-secondary);">German Studio</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    _render_api_status_if_needed()
+        nav_keys = [k for k, _ in _NAV_ITEMS]
+        nav_labels = {k: lbl for k, lbl in _NAV_ITEMS}
+        nav = st.radio(
+            "Navigation",
+            options=nav_keys,
+            format_func=lambda k: nav_labels[k],
+            key="nav_page",
+            label_visibility="collapsed",
+        )
 
-    nav = st.segmented_control(
-        "Navigation",
-        options=["Practice", "Favorites", "Vocabulary", "Graph"],
-        key="nav_page",
-        label_visibility="collapsed",
-    )
-    if nav is None:
-        nav = "Practice"
+        st.divider()
+        is_dark = st.session_state.get("df_theme", "light") == "dark"
+        if st.button("☀  Light Mode" if is_dark else "☾  Dark Mode", use_container_width=True):
+            st.session_state["df_theme"] = "light" if is_dark else "dark"
+            st.rerun()
 
-    st.write("")
+    if not _resolve_gemini_key() and not _resolve_groq_key() and nav != "Settings":
+        st.info("Add a Groq or Gemini API key in **Settings** to enable AI translation exercises and feedback.")
 
-    if nav == "Practice":
+    if nav == "Dashboard":
+        render_dashboard_view()
+    elif nav == "Practice":
         render_practice_view()
+    elif nav == "Vocabulary":
+        render_vocabulary_view()
+    elif nav == "My Sentences":
+        render_my_sentences_view()
     elif nav == "Favorites":
         render_favorites_view()
-    elif nav == "Graph":
-        render_graph_view()
+    elif nav == "Progress":
+        render_progress_view()
     else:
-        render_vocabulary_view()
+        render_settings_view()
 
 
 if __name__ == "__main__":

@@ -160,6 +160,12 @@ class _RelationshipGraphSchema(BaseModel):
     )
 
 
+class _PersonalExercisePromptSchema(BaseModel):
+    english_prompt: str = Field(
+        description="Natural, accurate English translation of the German sentence for the learner to translate back into German."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Settings persistence
 # ---------------------------------------------------------------------------
@@ -554,6 +560,30 @@ class AIService:
             natural_expressions=parsed.natural_expressions.strip(),
             alternatives=[alt.strip() for alt in parsed.alternatives if alt.strip()],
         )
+
+    def generate_english_prompt_from_german(
+        self,
+        *,
+        german_sentence: str,
+        level: str = "Unknown",
+    ) -> str:
+        """Translate a saved German sentence into a natural English prompt for practice."""
+        system_prompt = (
+            "You are a native-level German-to-English translator helping a learner practice "
+            "translating a saved German sentence back into German. Provide one clear, natural, "
+            "accurate English translation of the given German sentence without adding commentary."
+        )
+        user_prompt = (
+            f"CEFR level hint: {level or 'Unknown'}\n"
+            f"German sentence:\n{german_sentence.strip()}\n"
+        )
+        parsed = self._execute(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_cls=_PersonalExercisePromptSchema,
+            temperature=0.2,
+        )
+        return parsed.english_prompt.strip()
 
     def recognize_word_relationships(
         self,

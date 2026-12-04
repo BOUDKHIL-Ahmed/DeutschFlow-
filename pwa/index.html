@@ -1,234 +1,634 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#F3EFE6" />
+  <meta name="theme-color" content="#F8F7F3" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="DeutschFlow" />
-  <title>DeutschFlow</title>
+  <title>DeutschFlow — Personal German Studio</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="app-shell">
-    <!-- Top Bar -->
-    <header class="top-bar">
-      <div class="top-bar-row">
-        <div class="pill-switcher" role="tablist" aria-label="Navigation">
-          <button class="pill-tab active" data-tab="practice">Practice</button>
-          <button class="pill-tab" data-tab="favorites">Favorites</button>
-          <button class="pill-tab" data-tab="vocabulary">Vocabulary</button>
-          <button class="pill-tab" data-tab="graph">Graph</button>
-        </div>
-        <button id="btn-settings" class="circle-btn" aria-label="API & Sync Settings" title="Settings">•••</button>
-      </div>
-      <div class="brand-row">
+  <div class="layout-shell">
+    <!-- DESKTOP SIDEBAR -->
+    <aside class="sidebar" aria-label="Main navigation">
+      <div class="sidebar-brand">
+        <div class="brand-mark" aria-hidden="true">DF</div>
         <div>
-          <h1 class="brand-title">DeutschFlow</h1>
-          <p class="brand-subtitle" id="sync-status-line">Synced with local SQLite database</p>
+          <div class="brand-name">DeutschFlow</div>
+          <div class="brand-tagline">German Studio</div>
         </div>
       </div>
-    </header>
 
-    <!-- Toast banner -->
-    <div id="toast" class="toast hidden" role="status"></div>
-
-    <!-- PRACTICE VIEW -->
-    <main id="view-practice" class="view active">
-      <section id="practice-empty" class="card empty-card hidden">
-        <p class="muted">Your vocabulary collection is empty. Add a few German words first.</p>
-        <button id="btn-go-vocab" class="btn-primary-pill">Go to Vocabulary</button>
-      </section>
-
-      <section id="practice-main" class="hidden">
-        <div class="controls-row">
-          <select id="practice-level-filter" class="pill-select" aria-label="Filter level">
-            <option value="All">All</option>
-            <option value="A2">A2</option>
-            <option value="B1">B1</option>
-            <option value="B2">B2</option>
-          </select>
-          <select id="practice-vocab-select" class="pill-select flex-1" aria-label="Target expression"></select>
-          <button id="btn-random-vocab" class="btn-soft-pill" type="button">Random</button>
-        </div>
-
-        <div id="target-vocab-card" class="card target-card"></div>
-
-        <button id="btn-generate" class="btn-primary-pill full-width" type="button">
-          Generate English Challenge
+      <nav class="sidebar-nav" role="tablist" aria-label="Primary sections">
+        <button class="nav-item active" data-tab="dashboard" role="tab" aria-selected="true" type="button">
+          <span class="nav-icon" aria-hidden="true">⌂</span>
+          <span>Dashboard</span>
         </button>
+        <button class="nav-item" data-tab="practice" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">✎</span>
+          <span>Practice</span>
+        </button>
+        <button class="nav-item" data-tab="vocabulary" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">▤</span>
+          <span>Vocabulary</span>
+        </button>
+        <button class="nav-item" data-tab="sentences" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">❝</span>
+          <span>My Sentences</span>
+        </button>
+        <button class="nav-item" data-tab="favorites" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">★</span>
+          <span>Favorites</span>
+        </button>
+        <button class="nav-item" data-tab="progress" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">◔</span>
+          <span>Progress</span>
+        </button>
+        <button class="nav-item" data-tab="settings" role="tab" aria-selected="false" type="button">
+          <span class="nav-icon" aria-hidden="true">⚙</span>
+          <span>Settings</span>
+        </button>
+      </nav>
 
-        <section id="challenge-section" class="hidden">
-          <div id="prompt-card" class="prompt-card"></div>
-
-          <form id="translation-form" class="translation-form">
-            <label for="translation-input" class="section-label">Your German translation</label>
-            <textarea
-              id="translation-input"
-              class="rounded-textarea"
-              rows="4"
-              placeholder="Write your German translation here..."
-            ></textarea>
-            <button id="btn-submit-translation" class="btn-primary-pill full-width" type="submit">
-              Check Translation
-            </button>
-          </form>
-        </section>
-
-        <section id="evaluation-section" class="evaluation-section hidden"></section>
-      </section>
-    </main>
-
-    <!-- FAVORITES VIEW -->
-    <main id="view-favorites" class="view hidden">
-      <div class="search-wrap">
-        <span class="search-icon">⌕</span>
-        <input id="fav-search" class="pill-search" type="search" placeholder="Search English, German, or context..." />
+      <div class="sidebar-footer">
+        <button id="btn-theme-desktop" class="btn-ghost full-width theme-toggle-btn" type="button" aria-label="Toggle color theme">
+          <span class="theme-icon">☾</span>
+          <span class="theme-label">Dark Mode</span>
+        </button>
       </div>
-      <div class="chip-row" id="fav-level-chips">
-        <button class="chip active" data-level="All">All</button>
-        <button class="chip" data-level="A2">A2</button>
-        <button class="chip" data-level="B1">B1</button>
-        <button class="chip" data-level="B2">B2</button>
-      </div>
-      <p id="fav-count" class="count-line"></p>
-      <div id="favorites-list" class="stack-list"></div>
-    </main>
+    </aside>
 
-    <!-- VOCABULARY VIEW -->
-    <main id="view-vocabulary" class="view hidden">
-      <div class="search-wrap">
-        <span class="search-icon">⌕</span>
-        <input id="vocab-search" class="pill-search" type="search" placeholder="Search German, English, or grammar..." />
-      </div>
-      <div class="chip-row" id="vocab-level-chips">
-        <button class="chip active" data-level="All">All</button>
-        <button class="chip" data-level="A2">A2</button>
-        <button class="chip" data-level="B1">B1</button>
-        <button class="chip" data-level="B2">B2</button>
-      </div>
-      <p id="vocab-count" class="count-line"></p>
-      <div id="vocab-list" class="clean-list"></div>
-      <button id="btn-fab-add" class="fab-pill" type="button">+ Add Word</button>
-    </main>
-
-    <!-- GRAPH / TREE VIEW (OBSIDIAN-STYLE) -->
-    <main id="view-graph" class="view hidden">
-      <div class="graph-toolbar">
-        <div class="search-wrap" style="margin-bottom:0; flex:1;">
-          <span class="search-icon">⌕</span>
-          <input id="graph-search" class="pill-search" type="search" placeholder="Find word in graph..." />
+    <!-- MAIN CONTENT AREA -->
+    <div class="main-wrap">
+      <!-- MOBILE TOP HEADER -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <div class="brand-mark small" aria-hidden="true">DF</div>
+          <div>
+            <span class="brand-name">DeutschFlow</span>
+          </div>
         </div>
-        <div class="graph-mode-toggle" role="group" aria-label="Layout mode">
-          <button id="btn-mode-graph" class="chip active" type="button">Graph</button>
-          <button id="btn-mode-tree" class="chip" type="button">Tree</button>
+        <div class="mobile-header-actions">
+          <button class="icon-btn" data-tab-jump="progress" type="button" aria-label="View Progress" title="Progress">◔</button>
+          <button id="btn-theme-mobile" class="icon-btn theme-toggle-btn" type="button" aria-label="Toggle color theme" title="Toggle theme">☾</button>
+          <button class="icon-btn" data-tab-jump="settings" type="button" aria-label="Settings" title="Settings">⚙</button>
         </div>
+      </header>
+
+      <!-- Toast banner -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <div class="page-container">
+        <!-- DASHBOARD VIEW -->
+        <main id="view-dashboard" class="view active">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title" id="dash-greeting">Willkommen zurück</h1>
+              <p class="page-subtitle" id="dash-subtitle">Your daily German study workspace</p>
+            </div>
+            <div class="page-header-actions">
+              <button id="btn-dash-practice" class="btn-primary" type="button">Continue Studying</button>
+            </div>
+          </header>
+
+          <section class="card goal-card">
+            <div class="goal-head">
+              <div>
+                <span class="eyebrow">Daily Learning Goal</span>
+                <div class="goal-numbers"><strong id="dash-today-count">0</strong> / <span id="dash-goal-target">10</span> reviews today</div>
+              </div>
+              <div class="streak-pill" id="dash-streak-pill">0 day streak</div>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="dash-progress-track">
+              <div class="progress-fill" id="dash-progress-fill" style="width:0%"></div>
+            </div>
+            <div class="goal-foot">
+              <span id="dash-goal-hint" class="muted small-text">Complete a translation or review a saved sentence to build momentum.</span>
+            </div>
+          </section>
+
+          <section class="stats-grid" aria-label="Quick statistics">
+            <div class="stat-card">
+              <span class="stat-label">Vocabulary</span>
+              <strong class="stat-value" id="dash-stat-vocab">0</strong>
+              <span class="stat-note">saved expressions</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">My Sentences</span>
+              <strong class="stat-value" id="dash-stat-sentences">0</strong>
+              <span class="stat-note">from real media</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Avg. Score</span>
+              <strong class="stat-value" id="dash-stat-score">—</strong>
+              <span class="stat-note" id="dash-stat-attempts">0 exercises</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Favorites</span>
+              <strong class="stat-value" id="dash-stat-favs">0</strong>
+              <span class="stat-note">starred items</span>
+            </div>
+          </section>
+
+          <div class="dashboard-columns">
+            <section class="card">
+              <div class="section-head">
+                <h2 class="section-title">Recent Vocabulary</h2>
+                <button class="btn-ghost small" data-tab-jump="vocabulary" type="button">View all →</button>
+              </div>
+              <div id="dash-recent-vocab" class="mini-list"></div>
+            </section>
+
+            <section class="card">
+              <div class="section-head">
+                <h2 class="section-title">Recently Saved Sentences</h2>
+                <button class="btn-ghost small" data-tab-jump="sentences" type="button">View all →</button>
+              </div>
+              <div id="dash-recent-sentences" class="mini-list"></div>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">Favorite Sentences</h2>
+              <button class="btn-ghost small" data-tab-jump="favorites" type="button">Open Favorites →</button>
+            </div>
+            <div id="dash-recent-favorites" class="mini-list"></div>
+          </section>
+        </main>
+
+        <!-- PRACTICE VIEW -->
+        <main id="view-practice" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">Translation Studio</h1>
+              <p class="page-subtitle">Focused German translation practice with instant grammar &amp; nuance feedback.</p>
+            </div>
+          </header>
+
+          <section id="practice-empty" class="card empty-state hidden">
+            <p class="muted">Your vocabulary notebook is empty. Add a few German words first to generate translation exercises.</p>
+            <button id="btn-go-vocab" class="btn-primary" type="button">Add First Word</button>
+          </section>
+
+          <section id="practice-main" class="hidden">
+            <div class="practice-toolbar card">
+              <div class="toolbar-row">
+                <select id="practice-level-filter" class="field-select" aria-label="Filter level">
+                  <option value="All">All Levels</option>
+                  <option value="A2">A2</option>
+                  <option value="B1">B1</option>
+                  <option value="B2">B2</option>
+                </select>
+                <select id="practice-vocab-select" class="field-select flex-1" aria-label="Target expression"></select>
+                <button id="btn-random-vocab" class="btn-secondary" type="button" title="Pick a random word">Random</button>
+              </div>
+              <div id="target-vocab-card" class="target-vocab-banner"></div>
+              <button id="btn-generate" class="btn-primary full-width" type="button">
+                Generate Translation Exercise
+              </button>
+            </div>
+
+            <section id="challenge-section" class="hidden">
+              <div id="prompt-card" class="card exercise-prompt-card"></div>
+
+              <form id="translation-form" class="card exercise-form-card">
+                <label for="translation-input" class="eyebrow">Your German Translation</label>
+                <textarea
+                  id="translation-input"
+                  class="field-textarea german-input"
+                  rows="4"
+                  placeholder="Schreiben Sie Ihre deutsche Übersetzung hier..."
+                ></textarea>
+                <div class="form-actions">
+                  <button id="btn-submit-translation" class="btn-primary full-width" type="submit">
+                    Check Translation
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <section id="evaluation-section" class="evaluation-section hidden"></section>
+          </section>
+        </main>
+
+        <!-- VOCABULARY VIEW -->
+        <main id="view-vocabulary" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">Vocabulary</h1>
+              <p class="page-subtitle">Your personal German lexicon with grammar notes and word connections.</p>
+            </div>
+            <div class="page-header-actions">
+              <div class="segmented-mini" role="group" aria-label="Vocabulary view mode">
+                <button id="btn-vocab-view-list" class="seg-btn active" type="button">List</button>
+                <button id="btn-vocab-view-graph" class="seg-btn" type="button">Word Graph</button>
+              </div>
+              <button id="btn-fab-add" class="btn-primary" type="button">+ Add Word</button>
+            </div>
+          </header>
+
+          <div id="vocab-list-panel">
+            <div class="filter-bar">
+              <div class="search-wrap flex-1">
+                <span class="search-icon" aria-hidden="true">⌕</span>
+                <input id="vocab-search" class="field-search" type="search" placeholder="Search German, English, or grammar..." />
+              </div>
+              <div class="chip-row" id="vocab-level-chips">
+                <button class="chip active" data-level="All" type="button">All</button>
+                <button class="chip" data-level="A2" type="button">A2</button>
+                <button class="chip" data-level="B1" type="button">B1</button>
+                <button class="chip" data-level="B2" type="button">B2</button>
+              </div>
+            </div>
+            <p id="vocab-count" class="count-line"></p>
+            <div id="vocab-list" class="card-grid"></div>
+          </div>
+
+          <div id="vocab-graph-panel" class="hidden">
+            <div class="graph-toolbar">
+              <div class="search-wrap flex-1" style="margin-bottom:0;">
+                <span class="search-icon" aria-hidden="true">⌕</span>
+                <input id="graph-search" class="field-search" type="search" placeholder="Find word in graph..." />
+              </div>
+              <div class="segmented-mini" role="group" aria-label="Layout mode">
+                <button id="btn-mode-graph" class="seg-btn active" type="button">Graph</button>
+                <button id="btn-mode-tree" class="seg-btn" type="button">Tree</button>
+              </div>
+            </div>
+
+            <div class="graph-actions-row">
+              <div class="chip-row" id="graph-level-chips" style="margin-bottom:0;">
+                <button class="chip active" data-level="All" type="button">All</button>
+                <button class="chip" data-level="A2" type="button">A2</button>
+                <button class="chip" data-level="B1" type="button">B1</button>
+                <button class="chip" data-level="B2" type="button">B2</button>
+              </div>
+              <div class="graph-btn-group">
+                <button id="btn-recognize-graph" class="btn-primary small" type="button">Recognize Links</button>
+                <button id="btn-reset-graph" class="btn-secondary small" type="button">Reset</button>
+              </div>
+            </div>
+
+            <p id="graph-stats" class="count-line"></p>
+
+            <div class="graph-stage" id="graph-stage">
+              <canvas id="graph-canvas"></canvas>
+              <div class="graph-overlay-hint">Drag nodes · Scroll/pinch to zoom · Tap a word to inspect</div>
+            </div>
+
+            <div class="graph-legend">
+              <span class="legend-item"><i class="dot dot-family"></i>Word family</span>
+              <span class="legend-item"><i class="dot dot-synonym"></i>Synonym</span>
+              <span class="legend-item"><i class="dot dot-theme"></i>Theme</span>
+              <span class="legend-item"><i class="dot dot-collocation"></i>Collocation</span>
+              <span class="legend-item"><i class="dot dot-grammar"></i>Grammar</span>
+            </div>
+
+            <section id="graph-node-detail" class="card graph-detail-card hidden"></section>
+          </div>
+        </main>
+
+        <!-- MY SENTENCES VIEW -->
+        <main id="view-sentences" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">My Sentences</h1>
+              <p class="page-subtitle">Your personal German sentence notebook from news, books, podcasts, and conversations.</p>
+            </div>
+            <div class="page-header-actions">
+              <button id="btn-fab-add-sentence" class="btn-primary" type="button">+ Add Sentence</button>
+            </div>
+          </header>
+
+          <div class="filter-panel card">
+            <div class="search-wrap" style="margin-bottom:10px;">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="ps-search" class="field-search" type="search" placeholder="Search German sentences, English translations, or notes..." />
+            </div>
+            <div class="toolbar-row">
+              <div class="segmented-mini" id="ps-fav-chips">
+                <button class="seg-btn active" data-fav="all" type="button">All</button>
+                <button class="seg-btn" data-fav="only" type="button">★ Favorites</button>
+              </div>
+              <select id="ps-source-filter" class="field-select flex-1" aria-label="Filter source">
+                <option value="All">All Sources</option>
+                <option value="DW">DW</option>
+                <option value="YouTube">YouTube</option>
+                <option value="Book">Book</option>
+                <option value="Website">Website</option>
+                <option value="Podcast">Podcast</option>
+                <option value="Other">Other</option>
+              </select>
+              <select id="ps-sort-order" class="field-select" aria-label="Sort order">
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+              </select>
+            </div>
+            <div class="chip-row" id="ps-level-chips" style="margin-top:10px;margin-bottom:0;">
+              <button class="chip active" data-level="All" type="button">All</button>
+              <button class="chip" data-level="A2" type="button">A2</button>
+              <button class="chip" data-level="B1" type="button">B1</button>
+              <button class="chip" data-level="B2" type="button">B2</button>
+              <button class="chip" data-level="C1" type="button">C1</button>
+              <button class="chip" data-level="Unknown" type="button">Unknown</button>
+            </div>
+          </div>
+
+          <p id="ps-count" class="count-line"></p>
+          <div id="ps-list" class="stack-list"></div>
+        </main>
+
+        <!-- FAVORITES VIEW -->
+        <main id="view-favorites" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">Favorites</h1>
+              <p class="page-subtitle">Starred sentences and exercises curated for focused review.</p>
+            </div>
+            <div class="page-header-actions">
+              <div class="segmented-mini" id="fav-view-mode-chips">
+                <button class="seg-btn active" data-fav-mode="personal" type="button">★ My Sentences</button>
+                <button class="seg-btn" data-fav-mode="challenges" type="button">AI Challenges</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="filter-bar">
+            <div class="search-wrap flex-1">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="fav-search" class="field-search" type="search" placeholder="Search favorites..." />
+            </div>
+            <div class="chip-row" id="fav-level-chips">
+              <button class="chip active" data-level="All" type="button">All</button>
+              <button class="chip" data-level="A2" type="button">A2</button>
+              <button class="chip" data-level="B1" type="button">B1</button>
+              <button class="chip" data-level="B2" type="button">B2</button>
+              <button class="chip" data-level="C1" type="button">C1</button>
+            </div>
+          </div>
+          <p id="fav-count" class="count-line"></p>
+          <div id="favorites-list" class="stack-list"></div>
+        </main>
+
+        <!-- PROGRESS VIEW -->
+        <main id="view-progress" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">Learning Progress</h1>
+              <p class="page-subtitle">Track consistency, translation accuracy, and CEFR coverage.</p>
+            </div>
+          </header>
+
+          <section class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">Study Streak</span>
+              <strong class="stat-value" id="prog-streak">0d</strong>
+              <span class="stat-note">consecutive days</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Accuracy Rate</span>
+              <strong class="stat-value" id="prog-accuracy">0%</strong>
+              <span class="stat-note">valid translations</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Average Score</span>
+              <strong class="stat-value" id="prog-avg-score">—</strong>
+              <span class="stat-note" id="prog-total-attempts">0 total exercises</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Today's Reviews</span>
+              <strong class="stat-value" id="prog-today">0</strong>
+              <span class="stat-note" id="prog-goal-note">Goal: 10/day</span>
+            </div>
+          </section>
+
+          <div class="dashboard-columns">
+            <section class="card">
+              <h2 class="section-title" style="margin-bottom:14px;">Vocabulary by CEFR Level</h2>
+              <div id="prog-vocab-bars" class="level-bars"></div>
+            </section>
+            <section class="card">
+              <h2 class="section-title" style="margin-bottom:14px;">My Sentences by CEFR Level</h2>
+              <div id="prog-ps-bars" class="level-bars"></div>
+            </section>
+          </div>
+        </main>
+
+        <!-- SETTINGS VIEW -->
+        <main id="view-settings" class="view hidden">
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">Settings</h1>
+              <p class="page-subtitle">Configure AI evaluation providers, daily study goal, and appearance.</p>
+            </div>
+          </header>
+
+          <div class="dashboard-columns">
+            <section class="card">
+              <h2 class="section-title" style="margin-bottom:6px;">Study &amp; Appearance</h2>
+              <p class="muted small-text" style="margin-top:0;">Saved locally in your browser.</p>
+              <div class="sheet-form" style="margin-top:12px;">
+                <label class="field-label" for="setting-daily-goal">Daily Review Goal</label>
+                <input id="setting-daily-goal" class="field-input" type="number" min="1" max="100" value="10" />
+                <div class="row-between" style="margin-top:8px;">
+                  <div>
+                    <div style="font-weight:600;font-size:0.92rem;">Color Theme</div>
+                    <div class="muted small-text">Switch between warm light and deep charcoal dark</div>
+                  </div>
+                  <button id="btn-theme-settings" class="btn-secondary theme-toggle-btn" type="button">
+                    <span class="theme-icon">☾</span>
+                    <span class="theme-label">Dark Mode</span>
+                  </button>
+                </div>
+                <button id="btn-save-study-prefs" class="btn-primary" type="button" style="margin-top:8px;">Save Preferences</button>
+              </div>
+            </section>
+
+            <section class="card">
+              <h2 class="section-title" style="margin-bottom:6px;">AI Provider &amp; Sync</h2>
+              <p id="settings-summary" class="muted small-text" style="margin-top:0;"></p>
+              <form id="settings-form" class="sheet-form" style="margin-top:12px;">
+                <label class="field-label" for="setting-provider">Provider Mode</label>
+                <select id="setting-provider" class="field-select full-width">
+                  <option value="groq_first">Groq primary, Gemini backup (Fastest)</option>
+                  <option value="gemini_first">Gemini primary, Groq backup</option>
+                  <option value="groq">Groq only</option>
+                  <option value="gemini">Gemini only</option>
+                </select>
+
+                <label class="field-label" for="setting-groq-key">Groq API Key (leave blank to keep saved)</label>
+                <input id="setting-groq-key" class="field-input" type="password" placeholder="gsk_..." />
+
+                <label class="field-label" for="setting-groq-model">Groq Model</label>
+                <input id="setting-groq-model" class="field-input" type="text" placeholder="openai/gpt-oss-120b" />
+
+                <label class="field-label" for="setting-gemini-key">Gemini API Key (leave blank to keep saved)</label>
+                <input id="setting-gemini-key" class="field-input" type="password" placeholder="AIza..." />
+
+                <label class="field-label" for="setting-gemini-model">Gemini Model</label>
+                <input id="setting-gemini-model" class="field-input" type="text" placeholder="gemini-2.5-flash" />
+
+                <button class="btn-primary full-width" type="submit" style="margin-top:6px;">Save AI Settings to .env</button>
+              </form>
+            </section>
+          </div>
+        </main>
       </div>
+    </div>
 
-      <div class="graph-actions-row">
-        <div class="chip-row" id="graph-level-chips" style="margin-bottom:0;">
-          <button class="chip active" data-level="All">All</button>
-          <button class="chip" data-level="A2">A2</button>
-          <button class="chip" data-level="B1">B1</button>
-          <button class="chip" data-level="B2">B2</button>
-        </div>
-        <div class="graph-btn-group">
-          <button id="btn-recognize-graph" class="btn-primary-pill small-pill" type="button">Recognize Words</button>
-          <button id="btn-reset-graph" class="btn-soft-pill small-pill" type="button">Reset</button>
-        </div>
-      </div>
-
-      <p id="graph-stats" class="count-line"></p>
-
-      <div class="graph-stage" id="graph-stage">
-        <canvas id="graph-canvas"></canvas>
-        <div class="graph-overlay-hint">Drag nodes · Scroll/pinch to zoom · Tap a word to inspect</div>
-      </div>
-
-      <div class="graph-legend">
-        <span class="legend-item"><i class="dot dot-family"></i>Word family</span>
-        <span class="legend-item"><i class="dot dot-synonym"></i>Synonym</span>
-        <span class="legend-item"><i class="dot dot-theme"></i>Theme</span>
-        <span class="legend-item"><i class="dot dot-collocation"></i>Collocation</span>
-        <span class="legend-item"><i class="dot dot-grammar"></i>Grammar</span>
-      </div>
-
-      <section id="graph-node-detail" class="card graph-detail-card hidden"></section>
-    </main>
+    <!-- MOBILE BOTTOM NAVIGATION -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+      <button class="mobile-nav-item active" data-tab="dashboard" type="button">
+        <span class="nav-icon" aria-hidden="true">⌂</span>
+        <span>Home</span>
+      </button>
+      <button class="mobile-nav-item" data-tab="practice" type="button">
+        <span class="nav-icon" aria-hidden="true">✎</span>
+        <span>Practice</span>
+      </button>
+      <button class="mobile-nav-item" data-tab="vocabulary" type="button">
+        <span class="nav-icon" aria-hidden="true">▤</span>
+        <span>Vocab</span>
+      </button>
+      <button class="mobile-nav-item" data-tab="sentences" type="button">
+        <span class="nav-icon" aria-hidden="true">❝</span>
+        <span>Sentences</span>
+      </button>
+      <button class="mobile-nav-item" data-tab="favorites" type="button">
+        <span class="nav-icon" aria-hidden="true">★</span>
+        <span>Favorites</span>
+      </button>
+    </nav>
   </div>
 
   <!-- VOCAB ADD / EDIT MODAL SHEET -->
-  <div id="vocab-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="vocab-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="vocab-modal-title">
     <div class="sheet-card">
       <div class="sheet-header">
         <h2 id="vocab-modal-title" class="sheet-title">Add Vocabulary</h2>
-        <button id="btn-close-vocab-modal" class="circle-btn small" type="button" aria-label="Close">✕</button>
+        <button id="btn-close-vocab-modal" class="icon-btn" type="button" aria-label="Close">✕</button>
       </div>
       <form id="vocab-form" class="sheet-form">
         <input type="hidden" id="vocab-edit-id" />
-        <label class="field-label">German word or expression</label>
-        <input id="vocab-german" class="pill-input" type="text" required placeholder="e.g. sich auf jdn. verlassen" />
+        <label class="field-label" for="vocab-german">German word or expression *</label>
+        <input id="vocab-german" class="field-input" type="text" required placeholder="e.g. sich auf jdn. verlassen" />
 
-        <label class="field-label">English meaning</label>
-        <input id="vocab-english" class="pill-input" type="text" required placeholder="e.g. to rely on someone" />
+        <label class="field-label" for="vocab-english">English meaning *</label>
+        <input id="vocab-english" class="field-input" type="text" required placeholder="e.g. to rely on someone" />
 
         <div class="two-col">
           <div>
-            <label class="field-label">Level</label>
-            <select id="vocab-level" class="pill-select full-width">
+            <label class="field-label" for="vocab-level">CEFR Level</label>
+            <select id="vocab-level" class="field-select full-width">
               <option value="A2">A2</option>
               <option value="B1" selected>B1</option>
               <option value="B2">B2</option>
             </select>
           </div>
           <div>
-            <label class="field-label">Grammar info</label>
-            <input id="vocab-grammar" class="pill-input" type="text" placeholder="reflexive + auf (Akk.)" />
+            <label class="field-label" for="vocab-grammar">Article / Plural / Grammar</label>
+            <input id="vocab-grammar" class="field-input" type="text" placeholder="e.g. die Entscheidung, -en" />
           </div>
         </div>
 
-        <label class="field-label">Notes (optional)</label>
-        <input id="vocab-notes" class="pill-input" type="text" placeholder="Where encountered or nuance" />
+        <label class="field-label" for="vocab-notes">Notes (optional)</label>
+        <input id="vocab-notes" class="field-input" type="text" placeholder="Where encountered or usage nuance" />
 
-        <button class="btn-primary-pill full-width" type="submit">Save Entry</button>
+        <button class="btn-primary full-width" type="submit" style="margin-top:6px;">Save Entry</button>
       </form>
     </div>
   </div>
 
-  <!-- SETTINGS MODAL SHEET -->
-  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <!-- PERSONAL SENTENCE ADD / EDIT MODAL SHEET -->
+  <div id="ps-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ps-modal-title">
     <div class="sheet-card">
       <div class="sheet-header">
-        <h2 class="sheet-title">AI &amp; Sync Settings</h2>
-        <button id="btn-close-settings" class="circle-btn small" type="button" aria-label="Close">✕</button>
+        <h2 id="ps-modal-title" class="sheet-title">Add Sentence</h2>
+        <button id="btn-close-ps-modal" class="icon-btn" type="button" aria-label="Close">✕</button>
       </div>
-      <p id="settings-summary" class="muted small-text"></p>
-      <form id="settings-form" class="sheet-form">
-        <label class="field-label">Provider Mode</label>
-        <select id="setting-provider" class="pill-select full-width">
-          <option value="groq_first">Groq primary, Gemini backup (Fastest)</option>
-          <option value="gemini_first">Gemini primary, Groq backup</option>
-          <option value="groq">Groq only</option>
-          <option value="gemini">Gemini only</option>
-        </select>
+      <form id="ps-form" class="sheet-form">
+        <input type="hidden" id="ps-edit-id" />
+        <label class="field-label" for="ps-german">German sentence *</label>
+        <textarea id="ps-german" class="field-textarea german-input" rows="3" required placeholder="e.g. Die Bundesregierung hat neue Maßnahmen angekündigt."></textarea>
 
-        <label class="field-label">Groq API Key (leave blank to keep saved)</label>
-        <input id="setting-groq-key" class="pill-input" type="password" placeholder="gsk_..." />
+        <label class="field-label" for="ps-english">English translation (optional)</label>
+        <input id="ps-english" class="field-input" type="text" placeholder="e.g. The federal government has announced new measures." />
 
-        <label class="field-label">Groq Model</label>
-        <input id="setting-groq-model" class="pill-input" type="text" placeholder="openai/gpt-oss-120b" />
+        <div class="two-col-even">
+          <div>
+            <label class="field-label" for="ps-source">Source</label>
+            <select id="ps-source" class="field-select full-width">
+              <option value="DW">DW</option>
+              <option value="YouTube">YouTube</option>
+              <option value="Book">Book</option>
+              <option value="Website">Website</option>
+              <option value="Podcast">Podcast</option>
+              <option value="Other" selected>Other</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="ps-level">CEFR Level</label>
+            <select id="ps-level" class="field-select full-width">
+              <option value="A2">A2</option>
+              <option value="B1">B1</option>
+              <option value="B2">B2</option>
+              <option value="C1">C1</option>
+              <option value="Unknown" selected>Unknown</option>
+            </select>
+          </div>
+        </div>
 
-        <label class="field-label">Gemini API Key (leave blank to keep saved)</label>
-        <input id="setting-gemini-key" class="pill-input" type="password" placeholder="AIza..." />
+        <label class="field-label" for="ps-url">Source URL (optional)</label>
+        <input id="ps-url" class="field-input" type="url" placeholder="https://..." />
 
-        <label class="field-label">Gemini Model</label>
-        <input id="setting-gemini-model" class="pill-input" type="text" placeholder="gemini-2.5-flash" />
+        <label class="field-label" for="ps-notes">Personal notes (optional)</label>
+        <input id="ps-notes" class="field-input" type="text" placeholder="Context, grammar note, or nuance" />
 
-        <button class="btn-primary-pill full-width" type="submit">Save Settings to Laptop .env</button>
+        <label class="checkbox-row">
+          <input id="ps-favorite" type="checkbox" />
+          <span>Mark as Favorite ★</span>
+        </label>
+
+        <button class="btn-primary full-width" type="submit">Save Sentence</button>
       </form>
+    </div>
+  </div>
+
+  <!-- PERSONAL SENTENCE DELETE CONFIRM MODAL -->
+  <div id="ps-delete-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ps-delete-title">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <h2 id="ps-delete-title" class="sheet-title">Delete Sentence?</h2>
+        <button id="btn-close-ps-delete" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="small-text muted" id="ps-delete-preview" style="margin:0 0 16px;line-height:1.5;"></p>
+      <div class="toolbar-row" style="margin-bottom:0;">
+        <button id="btn-cancel-ps-delete" class="btn-secondary flex-1" type="button">Cancel</button>
+        <button id="btn-confirm-ps-delete" class="btn-destructive flex-1" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PERSONAL SENTENCE PRACTICE MODAL -->
+  <div id="ps-practice-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ps-practice-title">
+    <div class="sheet-card wide-sheet">
+      <div class="sheet-header">
+        <h2 id="ps-practice-title" class="sheet-title">Practice Sentence</h2>
+        <button id="btn-close-ps-practice" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="ps-practice-prompt-card" class="exercise-prompt-card" style="margin-top:0;"></div>
+      <form id="ps-practice-form" class="sheet-form" style="margin-top:12px;">
+        <label class="field-label" for="ps-practice-input">Your German translation</label>
+        <textarea id="ps-practice-input" class="field-textarea german-input" rows="3" placeholder="Translate back into German..."></textarea>
+        <button id="btn-submit-ps-practice" class="btn-primary full-width" type="submit">Check Translation</button>
+      </form>
+      <div id="ps-practice-eval" class="hidden" style="margin-top:16px;"></div>
     </div>
   </div>
 

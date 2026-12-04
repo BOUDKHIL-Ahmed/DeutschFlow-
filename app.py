@@ -49,17 +49,17 @@ from db import (
     upsert_vocab_link,
 )
 from tts_service import TTSServiceError, synthesize_sync
-from styles import inject_apple_theme
+from styles import inject_theme
 
 # ---------------------------------------------------------------------------
-# Page setup & Apple HIG theme
+# Page setup & Codecademy-style theme
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
     page_title="DeutschFlow",
     page_icon="🇩🇪",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
 
@@ -69,9 +69,9 @@ st.set_page_config(
 
 def _init_session_state() -> None:
     defaults = {
-        "nav_page": "Dashboard",
+        "nav_page": "Home",
         "pending_nav": None,
-        "df_theme": "system",
+        "df_theme": "dark",
         "df_daily_goal": 10,
         "selected_vocab_id": None,
         "pending_vocab_id": None,
@@ -339,15 +339,15 @@ def _render_feedback_block(
     )
     _render_german_reader(evaluation["corrected_german"], key_prefix=f"corr_{abs(hash(evaluation['corrected_german'])) % 100000}")
 
-    with st.container(border=True):
-        st.markdown("**Grammar explanations**")
+    with st.container(key=f"df_panel_eval_{abs(hash(evaluation['corrected_german'])) % 100000}"):
+        st.markdown('<h3 class="df-headline" style="margin:0 0 0.5rem 0;">Grammar explanations</h3>', unsafe_allow_html=True)
         st.write(evaluation["grammar_feedback"] or "No grammatical mistakes.")
 
-        st.markdown("**Word order**")
+        st.markdown('<h3 class="df-headline" style="margin:0.75rem 0 0.5rem 0;">Word order</h3>', unsafe_allow_html=True)
         st.write(evaluation["word_order_feedback"] or "Word order is natural and correct.")
 
         if evaluation.get("natural_expressions"):
-            st.markdown("**Optional stylistic improvements**")
+            st.markdown('<h3 class="df-headline" style="margin:0.75rem 0 0.5rem 0;">Optional stylistic improvements</h3>', unsafe_allow_html=True)
             st.write(evaluation["natural_expressions"])
 
         alternatives: list[str] = list(evaluation.get("alternatives") or [])
@@ -1020,7 +1020,7 @@ def render_vocabulary_view() -> None:
 
     for item in items:
         if editing_id == item["id"]:
-            with st.container(border=True):
+            with st.container(key=f"df_panel_edit_vocab_{item['id']}"):
                 with st.form(f"edit_vocab_form_{item['id']}"):
                     c1, c2 = st.columns([2.4, 1])
                     with c1:
@@ -1457,8 +1457,8 @@ def render_dashboard_view() -> None:
     st.write("")
     c_left, c_right = st.columns(2)
     with c_left:
-        with st.container(border=True):
-            st.markdown("**Recent Vocabulary**")
+        with st.container(key="df_panel_home_recent_vocab"):
+            st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">Recent Vocabulary</h3>', unsafe_allow_html=True)
             if not stats["recent_vocab"]:
                 st.caption("No vocabulary added yet.")
             else:
@@ -1471,8 +1471,8 @@ def render_dashboard_view() -> None:
                         unsafe_allow_html=True,
                     )
     with c_right:
-        with st.container(border=True):
-            st.markdown("**Recently Saved Sentences**")
+        with st.container(key="df_panel_home_recent_sentences"):
+            st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">Recently Saved Sentences</h3>', unsafe_allow_html=True)
             if not stats["recent_personal"]:
                 st.caption("No personal sentences saved yet.")
             else:
@@ -1486,8 +1486,8 @@ def render_dashboard_view() -> None:
                         unsafe_allow_html=True,
                     )
 
-    with st.container(border=True):
-        st.markdown("**Favorite Sentences**")
+    with st.container(key="df_panel_home_favorites"):
+        st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">Favorite Sentences</h3>', unsafe_allow_html=True)
         if not stats["recent_favorites"]:
             st.caption("Star sentences in My Sentences to pin them here.")
         else:
@@ -1519,8 +1519,8 @@ def render_progress_view() -> None:
     st.write("")
     col_v, col_p = st.columns(2)
     with col_v:
-        with st.container(border=True):
-            st.markdown("**Vocabulary by CEFR Level**")
+        with st.container(key="df_panel_prog_vocab"):
+            st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">Vocabulary by CEFR Level</h3>', unsafe_allow_html=True)
             total_v = sum(stats["vocab_by_level"].values())
             if not total_v:
                 st.caption("No vocabulary items yet.")
@@ -1531,8 +1531,8 @@ def render_progress_view() -> None:
                     st.caption(f"{lvl} — {cnt} ({pct}%)")
                     st.progress(pct / 100)
     with col_p:
-        with st.container(border=True):
-            st.markdown("**My Sentences by CEFR Level**")
+        with st.container(key="df_panel_prog_sentences"):
+            st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">My Sentences by CEFR Level</h3>', unsafe_allow_html=True)
             total_p = sum(stats["personal_by_level"].values())
             if not total_p:
                 st.caption("No personal sentences yet.")
@@ -1548,25 +1548,24 @@ def render_settings_view() -> None:
     st.markdown('<h1 class="df-title">Settings</h1>', unsafe_allow_html=True)
     st.markdown('<p class="df-subtitle">Configure AI evaluation providers, daily study goal, and appearance.</p>', unsafe_allow_html=True)
 
-    with st.container(border=True):
-        st.markdown("**Study & Appearance**")
+    with st.container(key="df_panel_settings_appearance"):
+        st.markdown('<h3 class="df-headline" style="margin:0 0 0.6rem 0;">Study & Appearance</h3>', unsafe_allow_html=True)
         c1, c2 = st.columns(2)
         with c1:
             new_goal = st.number_input("Daily review goal", min_value=1, max_value=100, value=int(st.session_state.get("df_daily_goal", 10)))
             if new_goal != st.session_state.get("df_daily_goal"):
                 st.session_state["df_daily_goal"] = int(new_goal)
         with c2:
-            theme_options = ["system", "light", "dark"]
-            cur_theme = st.session_state.get("df_theme", "system")
+            theme_options = ["dark", "light"]
+            cur_theme = st.session_state.get("df_theme", "dark")
             if cur_theme not in theme_options:
-                cur_theme = "system"
+                cur_theme = "dark"
             theme_labels = {
-                "system": "Follow System",
-                "light": "Light",
-                "dark": "Dark",
+                "dark": "Dark (Navy)",
+                "light": "Light (Cream)",
             }
             theme_choice = st.selectbox(
-                "Appearance",
+                "Theme",
                 theme_options,
                 index=theme_options.index(cur_theme),
                 format_func=lambda t: theme_labels[t],
@@ -1594,73 +1593,56 @@ _NAV_ITEMS = [
 ]
 
 
+def _build_pages() -> dict[str, st.Page]:
+    return {
+        "Home": st.Page(render_dashboard_view, title="Home", url_path="home", default=True),
+        "Practice": st.Page(render_practice_view, title="Practice", url_path="practice"),
+        "Vocabulary": st.Page(render_vocabulary_view, title="Vocabulary", url_path="vocabulary"),
+        "Sentences": st.Page(render_my_sentences_view, title="Sentences", url_path="sentences"),
+        "Favorites": st.Page(render_favorites_view, title="Favorites", url_path="favorites"),
+        "Settings": st.Page(render_settings_view, title="Settings", url_path="settings"),
+    }
+
+
 def main() -> None:
     init_db()
     _init_session_state()
+
+    pages = _build_pages()
+    pending = st.session_state.get("pending_nav")
+    if pending:
+        alias = {"Dashboard": "Home", "My Sentences": "Sentences"}.get(pending, pending)
+        st.session_state["pending_nav"] = None
+        if alias in pages:
+            st.switch_page(pages[alias])
+
     _apply_pending_navigation()
-    inject_apple_theme(st.session_state.get("df_theme", "system"))
+    cur_theme = st.session_state.get("df_theme", "dark")
+    inject_theme(cur_theme)
 
-    with st.sidebar:
-        st.markdown(
-            """
-            <div style="display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:0.5px solid var(--df-separator);margin-bottom:14px;">
-                <div style="width:34px;height:34px;border-radius:10px;background:var(--df-accent);color:var(--df-accent-fg);font-weight:700;display:flex;align-items:center;justify-content:center;">DF</div>
-                <div>
-                    <div style="font-weight:700;font-size:17px;line-height:1.15;">DeutschFlow</div>
-                    <div style="font-size:12px;color:var(--df-secondary);">German Studio</div>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    pg = st.navigation(list(pages.values()), position="top")
 
-        nav_keys = [k for k, _ in _NAV_ITEMS]
-        nav_labels = {k: lbl for k, lbl in _NAV_ITEMS}
-        nav = st.radio(
-            "Navigation",
-            options=nav_keys,
-            format_func=lambda k: nav_labels[k],
-            key="nav_page",
-            label_visibility="collapsed",
-        )
+    with st.container(key="brand_bar"):
+        b_left, b_right = st.columns([5, 1.4])
+        with b_left:
+            st.markdown(
+                '<div style="display:flex;align-items:center;gap:10px;">'
+                '<span class="df-badge df-badge-yellow">DE</span>'
+                '<span style="font-family:var(--df-font-display);font-weight:700;font-size:20px;">DeutschFlow</span>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+        with b_right:
+            next_theme = "light" if cur_theme == "dark" else "dark"
+            btn_lbl = "Light Mode" if next_theme == "light" else "Dark Mode"
+            if st.button(btn_lbl, key="top_theme_toggle", use_container_width=True):
+                st.session_state["df_theme"] = next_theme
+                st.rerun()
 
-        st.divider()
-        cur_theme = st.session_state.get("df_theme", "system")
-        next_theme = "dark" if cur_theme in ("system", "light") else "light"
-        btn_lbl = "Dark Appearance" if next_theme == "dark" else "Light Appearance"
-        if st.button(btn_lbl, use_container_width=True):
-            st.session_state["df_theme"] = next_theme
-            st.rerun()
-
-    with st.container(key="mobile_nav"):
-        mobile_nav = st.segmented_control(
-            "Mobile Navigation",
-            options=nav_keys,
-            default=nav,
-            key="mobile_nav_ctrl",
-            label_visibility="collapsed",
-        )
-        if mobile_nav and mobile_nav != nav:
-            st.session_state["pending_nav"] = mobile_nav
-            st.rerun()
-
-    if not _resolve_gemini_key() and not _resolve_groq_key() and nav != "Settings":
+    if not _resolve_gemini_key() and not _resolve_groq_key() and pg.title != "Settings":
         st.info("Add a Groq or Gemini API key in **Settings** to enable AI translation exercises and feedback.")
 
-    if nav == "Dashboard":
-        render_dashboard_view()
-    elif nav == "Practice":
-        render_practice_view()
-    elif nav == "Vocabulary":
-        render_vocabulary_view()
-    elif nav == "My Sentences":
-        render_my_sentences_view()
-    elif nav == "Favorites":
-        render_favorites_view()
-    elif nav == "Progress":
-        render_progress_view()
-    else:
-        render_settings_view()
+    pg.run()
 
 
 if __name__ == "__main__":

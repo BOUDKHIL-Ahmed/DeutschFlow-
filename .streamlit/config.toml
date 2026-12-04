@@ -1,17 +1,25 @@
 [theme]
+base = "dark"
+primaryColor = "#FFD300"
+backgroundColor = "#10162F"
+secondaryBackgroundColor = "#1A2140"
+textColor = "#FFFFFF"
 font = "sans serif"
 
+[theme.dark]
+primaryColor = "#FFD300"
+backgroundColor = "#10162F"
+secondaryBackgroundColor = "#1A2140"
+textColor = "#FFFFFF"
+
 [theme.light]
-primaryColor = "#3A10E5"
+primaryColor = "#FFD300"
 backgroundColor = "#FFF0E5"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#10162F"
 
-[theme.dark]
-primaryColor = "#6B4CFF"
-backgroundColor = "#10162F"
-secondaryBackgroundColor = "#181F3D"
-textColor = "#FFFFFF"
-
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

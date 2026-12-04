@@ -49,278 +49,18 @@ from db import (
     upsert_vocab_link,
 )
 from tts_service import TTSServiceError, synthesize_sync
+from styles import inject_apple_theme
 
 # ---------------------------------------------------------------------------
-# Page setup & minimalist dark styling
+# Page setup & Apple HIG theme
 # ---------------------------------------------------------------------------
 
 st.set_page_config(
-    page_title="DeutschFlow — Personal German Studio",
+    page_title="DeutschFlow",
     page_icon="🇩🇪",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
-def _inject_theme_css(theme: str = "light") -> None:
-    if theme == "dark":
-        tokens = """
-        --df-bg: #161916;
-        --df-surface: #202420;
-        --df-surface-muted: #2A2F2A;
-        --df-border: #313731;
-        --df-border-strong: #434B43;
-        --df-text: #F2F0EA;
-        --df-text-secondary: #A2A8A1;
-        --df-accent: #529978;
-        --df-accent-hover: #63AC8A;
-        --df-accent-soft: rgba(82, 153, 120, 0.16);
-        --df-accent-fg: #0F1713;
-        """
-    else:
-        tokens = """
-        --df-bg: #F8F7F3;
-        --df-surface: #FFFFFF;
-        --df-surface-muted: #EFECE4;
-        --df-border: #E5E2D9;
-        --df-border-strong: #D0CBC0;
-        --df-text: #242824;
-        --df-text-secondary: #686E68;
-        --df-accent: #285943;
-        --df-accent-hover: #1E4634;
-        --df-accent-soft: #E5EFEA;
-        --df-accent-fg: #FFFFFF;
-        """
-
-    css = f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
-:root {{
-    {tokens}
-    --df-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-}}
-
-html, body, [data-testid="stAppViewContainer"], .stApp {{
-    background-color: var(--df-bg) !important;
-    color: var(--df-text) !important;
-    font-family: var(--df-sans) !important;
-    -webkit-font-smoothing: antialiased;
-}}
-
-[data-testid="stSidebar"] {{
-    background-color: var(--df-surface) !important;
-    border-right: 1px solid var(--df-border) !important;
-}}
-
-#MainMenu, footer {{
-    visibility: hidden;
-}}
-
-[data-testid="stHeader"] {{
-    background: transparent !important;
-}}
-
-.block-container {{
-    max-width: 920px;
-    padding-top: 1.6rem;
-    padding-bottom: 3.5rem;
-}}
-
-.df-title {{
-    font-family: var(--df-sans) !important;
-    font-size: 1.75rem;
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    color: var(--df-text);
-    margin: 0;
-    line-height: 1.2;
-}}
-
-.df-subtitle {{
-    font-family: var(--df-sans);
-    font-size: 0.92rem;
-    color: var(--df-text-secondary);
-    margin: 0.25rem 0 1.2rem 0;
-}}
-
-.df-card {{
-    background: var(--df-surface);
-    border: 1px solid var(--df-border);
-    border-radius: 16px;
-    padding: 1.1rem 1.3rem;
-    margin: 0.65rem 0;
-    box-shadow: 0 1px 3px rgba(36, 40, 36, 0.04);
-}}
-
-.df-prompt-card {{
-    background: var(--df-surface);
-    border: 1px solid var(--df-border);
-    border-left: 4px solid var(--df-accent);
-    border-radius: 16px;
-    padding: 1.3rem 1.5rem;
-    margin: 0.85rem 0 1rem 0;
-    box-shadow: 0 4px 16px rgba(36, 40, 36, 0.05);
-}}
-
-.df-prompt-text {{
-    font-family: var(--df-sans);
-    font-size: 1.25rem;
-    line-height: 1.5;
-    font-weight: 500;
-    color: var(--df-text);
-    margin: 0.45rem 0 0 0;
-    letter-spacing: -0.012em;
-}}
-
-.df-meta {{
-    font-size: 0.8rem;
-    color: var(--df-text-secondary);
-    font-weight: 500;
-}}
-
-.df-badge {{
-    display: inline-block;
-    padding: 0.2rem 0.65rem;
-    border-radius: 999px;
-    font-size: 0.73rem;
-    font-weight: 700;
-    background: var(--df-accent-soft);
-    color: var(--df-accent);
-    border: 1px solid transparent;
-    margin-right: 0.4rem;
-}}
-
-.df-badge-green {{ background: #E3F0E7; color: #1F5134; }}
-.df-badge-amber {{ background: #F8EED8; color: #7D5210; }}
-.df-badge-red {{ background: #F9E4E2; color: #8E2A23; }}
-
-.df-vocab-target {{
-    font-size: 1.08rem;
-    font-weight: 700;
-    color: var(--df-text);
-}}
-
-.df-vocab-meaning {{
-    color: var(--df-text-secondary);
-    font-size: 0.92rem;
-    line-height: 1.45;
-}}
-
-.df-corrected {{
-    background: var(--df-bg);
-    border: 1px solid var(--df-border-strong);
-    border-radius: 12px;
-    padding: 0.9rem 1.1rem;
-    font-size: 1.08rem;
-    line-height: 1.48;
-    font-weight: 600;
-    color: var(--df-text);
-    margin: 0.4rem 0 0.9rem 0;
-}}
-
-.df-section-label {{
-    font-size: 0.72rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--df-text-secondary);
-    margin-bottom: 0.25rem;
-}}
-
-.df-stat-box {{
-    background: var(--df-surface);
-    border: 1px solid var(--df-border);
-    border-radius: 14px;
-    padding: 0.95rem 1.1rem;
-}}
-
-.df-stat-val {{
-    font-size: 1.55rem;
-    font-weight: 700;
-    color: var(--df-text);
-    line-height: 1.2;
-    margin: 0.15rem 0;
-}}
-
-.df-progress-track {{
-    width: 100%;
-    height: 10px;
-    border-radius: 999px;
-    background: var(--df-surface-muted);
-    overflow: hidden;
-    margin-top: 0.45rem;
-}}
-
-.df-progress-fill {{
-    height: 100%;
-    border-radius: 999px;
-    background: var(--df-accent);
-}}
-
-div.stButton > button,
-div.stFormSubmitButton > button {{
-    border-radius: 10px !important;
-    font-family: var(--df-sans) !important;
-    font-weight: 600 !important;
-    font-size: 0.88rem !important;
-    padding: 0.45rem 1rem !important;
-    transition: transform 0.1s ease, background-color 0.15s ease !important;
-}}
-
-div.stButton > button[kind="primary"],
-div.stFormSubmitButton > button[kind="primary"] {{
-    background-color: var(--df-accent) !important;
-    border: 1px solid var(--df-accent) !important;
-    color: var(--df-accent-fg) !important;
-}}
-
-div.stButton > button[kind="primary"]:hover,
-div.stFormSubmitButton > button[kind="primary"]:hover {{
-    background-color: var(--df-accent-hover) !important;
-    border-color: var(--df-accent-hover) !important;
-}}
-
-div.stButton > button[kind="secondary"],
-div.stFormSubmitButton > button[kind="secondary"] {{
-    background-color: var(--df-surface) !important;
-    border: 1px solid var(--df-border) !important;
-    color: var(--df-text) !important;
-}}
-
-div.stButton > button[kind="secondary"]:hover,
-div.stFormSubmitButton > button[kind="secondary"]:hover {{
-    background-color: var(--df-surface-muted) !important;
-}}
-
-[data-testid="stTextInput"] input,
-[data-baseweb="select"] > div {{
-    background-color: var(--df-surface) !important;
-    border: 1px solid var(--df-border) !important;
-    border-radius: 10px !important;
-    color: var(--df-text) !important;
-}}
-
-[data-testid="stTextArea"] textarea {{
-    background-color: var(--df-surface) !important;
-    border: 1px solid var(--df-border) !important;
-    border-radius: 12px !important;
-    color: var(--df-text) !important;
-}}
-
-[data-testid="stExpander"],
-[data-testid="stVerticalBlockBorderWrapper"],
-[data-testid="stForm"] {{
-    border-radius: 16px !important;
-    border-color: var(--df-border) !important;
-    background-color: var(--df-surface) !important;
-}}
-
-hr {{
-    border-color: var(--df-border) !important;
-}}
-</style>
-"""
-    st.markdown(css, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +71,7 @@ def _init_session_state() -> None:
     defaults = {
         "nav_page": "Dashboard",
         "pending_nav": None,
-        "df_theme": "light",
+        "df_theme": "system",
         "df_daily_goal": 10,
         "selected_vocab_id": None,
         "pending_vocab_id": None,
@@ -1676,10 +1416,9 @@ def render_dashboard_view() -> None:
         <div class="df-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
                 <div>
-                    <div class="df-section-label">Daily Learning Goal</div>
+                    <div class="df-section-label">Daily Study Goal</div>
                     <div style="font-size:1.05rem;"><strong>{stats['today_activity']}</strong> / {stats['daily_goal']} reviews today</div>
                 </div>
-                <span class="df-badge">{stats['streak_days']} day streak</span>
             </div>
             <div class="df-progress-track"><div class="df-progress-fill" style="width:{pct}%;"></div></div>
         </div>
@@ -1769,14 +1508,12 @@ def render_progress_view() -> None:
     st.markdown('<h1 class="df-title">Learning Progress</h1>', unsafe_allow_html=True)
     st.markdown('<p class="df-subtitle">Track consistency, translation accuracy, and CEFR coverage.</p>', unsafe_allow_html=True)
 
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3 = st.columns(3)
     with c1:
-        st.metric("Study Streak", f"{stats['streak_days']}d")
-    with c2:
         st.metric("Accuracy Rate", f"{stats['correct_rate']}%")
-    with c3:
+    with c2:
         st.metric("Average Score", f"{stats['avg_score_all']}%" if stats["attempts_total"] else "—")
-    with c4:
+    with c3:
         st.metric("Today's Reviews", f"{stats['today_activity']} / {stats['daily_goal']}")
 
     st.write("")
@@ -1819,11 +1556,20 @@ def render_settings_view() -> None:
             if new_goal != st.session_state.get("df_daily_goal"):
                 st.session_state["df_daily_goal"] = int(new_goal)
         with c2:
+            theme_options = ["system", "light", "dark"]
+            cur_theme = st.session_state.get("df_theme", "system")
+            if cur_theme not in theme_options:
+                cur_theme = "system"
+            theme_labels = {
+                "system": "Follow System",
+                "light": "Light",
+                "dark": "Dark",
+            }
             theme_choice = st.selectbox(
-                "Color Theme",
-                ["light", "dark"],
-                index=0 if st.session_state.get("df_theme", "light") == "light" else 1,
-                format_func=lambda t: "Light (Warm Off-White)" if t == "light" else "Dark (Deep Charcoal)",
+                "Appearance",
+                theme_options,
+                index=theme_options.index(cur_theme),
+                format_func=lambda t: theme_labels[t],
             )
             if theme_choice != st.session_state.get("df_theme"):
                 st.session_state["df_theme"] = theme_choice
@@ -1852,16 +1598,16 @@ def main() -> None:
     init_db()
     _init_session_state()
     _apply_pending_navigation()
-    _inject_theme_css(st.session_state.get("df_theme", "light"))
+    inject_apple_theme(st.session_state.get("df_theme", "system"))
 
     with st.sidebar:
         st.markdown(
             """
-            <div style="display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:1px solid var(--df-border);margin-bottom:14px;">
-                <div style="width:36px;height:36px;border-radius:10px;background:var(--df-accent);color:var(--df-accent-fg);font-weight:700;display:flex;align-items:center;justify-content:center;">DF</div>
+            <div style="display:flex;align-items:center;gap:10px;padding-bottom:14px;border-bottom:0.5px solid var(--df-separator);margin-bottom:14px;">
+                <div style="width:34px;height:34px;border-radius:10px;background:var(--df-accent);color:var(--df-accent-fg);font-weight:700;display:flex;align-items:center;justify-content:center;">DF</div>
                 <div>
-                    <div style="font-weight:700;font-size:1.05rem;line-height:1.1;">DeutschFlow</div>
-                    <div style="font-size:0.75rem;color:var(--df-text-secondary);">German Studio</div>
+                    <div style="font-weight:700;font-size:17px;line-height:1.15;">DeutschFlow</div>
+                    <div style="font-size:12px;color:var(--df-secondary);">German Studio</div>
                 </div>
             </div>
             """,
@@ -1879,9 +1625,23 @@ def main() -> None:
         )
 
         st.divider()
-        is_dark = st.session_state.get("df_theme", "light") == "dark"
-        if st.button("☀  Light Mode" if is_dark else "☾  Dark Mode", use_container_width=True):
-            st.session_state["df_theme"] = "light" if is_dark else "dark"
+        cur_theme = st.session_state.get("df_theme", "system")
+        next_theme = "dark" if cur_theme in ("system", "light") else "light"
+        btn_lbl = "Dark Appearance" if next_theme == "dark" else "Light Appearance"
+        if st.button(btn_lbl, use_container_width=True):
+            st.session_state["df_theme"] = next_theme
+            st.rerun()
+
+    with st.container(key="mobile_nav"):
+        mobile_nav = st.segmented_control(
+            "Mobile Navigation",
+            options=nav_keys,
+            default=nav,
+            key="mobile_nav_ctrl",
+            label_visibility="collapsed",
+        )
+        if mobile_nav and mobile_nav != nav:
+            st.session_state["pending_nav"] = mobile_nav
             st.rerun()
 
     if not _resolve_gemini_key() and not _resolve_groq_key() and nav != "Settings":

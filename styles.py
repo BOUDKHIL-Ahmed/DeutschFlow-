@@ -248,19 +248,49 @@ h1, h2, h3, .df-title, .df-large-title {{
 }}
 
 /* Global Widget Styling (sharp corners, 2px borders, hard shadows) */
-.stButton > button,
-.stFormSubmitButton > button {{
+/* Use descendant selectors so buttons wrapped in tooltip containers (e.g. help=...) are styled too */
+.stButton button,
+.stFormSubmitButton button,
+.stDownloadButton button {{
     border-radius: var(--df-radius) !important;
     font-family: var(--df-font-body) !important;
     font-weight: 700 !important;
     font-size: 15px !important;
     min-height: 40px !important;
     padding: 0.45rem 1.1rem !important;
-    transition: transform var(--df-ease), box-shadow var(--df-ease), background-color var(--df-ease), border-color var(--df-ease) !important;
+    background-color: var(--df-surface) !important;
+    color: var(--df-text) !important;
+    border: 2px solid var(--df-border) !important;
+    transition: transform var(--df-ease), box-shadow var(--df-ease), background-color var(--df-ease), border-color var(--df-ease), color var(--df-ease) !important;
 }}
 
-.stButton > button:focus-visible,
-.stFormSubmitButton > button:focus-visible,
+.stButton button p,
+.stButton button span,
+.stFormSubmitButton button p,
+.stFormSubmitButton button span,
+.stDownloadButton button p,
+.stDownloadButton button span {{
+    color: var(--df-text) !important;
+}}
+
+.stButton button:hover:not(:disabled),
+.stFormSubmitButton button:hover:not(:disabled),
+.stDownloadButton button:hover:not(:disabled) {{
+    background-color: var(--df-surface-raised) !important;
+    border-color: var(--df-link-accent) !important;
+    color: var(--df-link-accent) !important;
+}}
+
+.stButton button:hover:not(:disabled) p,
+.stButton button:hover:not(:disabled) span,
+.stFormSubmitButton button:hover:not(:disabled) p,
+.stFormSubmitButton button:hover:not(:disabled) span {{
+    color: var(--df-link-accent) !important;
+}}
+
+.stButton button:focus-visible,
+.stFormSubmitButton button:focus-visible,
+.stDownloadButton button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {{
@@ -268,59 +298,61 @@ select:focus-visible {{
     outline-offset: 2px !important;
 }}
 
-.stButton > button[kind="primary"],
-.stButton > button[kind="primary"] p,
-.stButton > button[kind="primary"] span,
-.stFormSubmitButton > button[kind="primary"],
-.stFormSubmitButton > button[kind="primary"] p,
-.stFormSubmitButton > button[kind="primary"] span {{
-    background-color: var(--df-accent-primary) !important;
-    color: var(--df-accent-primary-fg) !important;
+.stButton button:disabled,
+.stFormSubmitButton button:disabled,
+.stDownloadButton button:disabled {{
+    opacity: 0.48 !important;
+    cursor: not-allowed !important;
+    background-color: var(--df-surface) !important;
+    color: var(--df-text-secondary) !important;
+    border-color: var(--df-border) !important;
+    box-shadow: none !important;
 }}
 
-.stButton > button[kind="primary"],
-.stFormSubmitButton > button[kind="primary"] {{
+.stButton button:disabled p,
+.stButton button:disabled span,
+.stFormSubmitButton button:disabled p,
+.stFormSubmitButton button:disabled span {{
+    color: var(--df-text-secondary) !important;
+}}
+
+/* Primary Buttons (yellow fill, navy ink, hard shadow) */
+.stButton button[kind="primary"],
+.stFormSubmitButton button[kind="primary"] {{
+    background-color: var(--df-accent-primary) !important;
+    color: var(--df-accent-primary-fg) !important;
     border: 2px solid var(--df-border) !important;
     box-shadow: var(--df-shadow) !important;
 }}
 
-.stButton > button[kind="primary"]:hover:not(:disabled),
-.stFormSubmitButton > button[kind="primary"]:hover:not(:disabled) {{
+.stButton button[kind="primary"] p,
+.stButton button[kind="primary"] span,
+.stFormSubmitButton button[kind="primary"] p,
+.stFormSubmitButton button[kind="primary"] span {{
+    background-color: transparent !important;
+    color: var(--df-accent-primary-fg) !important;
+}}
+
+.stButton button[kind="primary"]:hover:not(:disabled),
+.stFormSubmitButton button[kind="primary"]:hover:not(:disabled) {{
+    background-color: var(--df-accent-primary) !important;
+    border-color: var(--df-border) !important;
+    color: var(--df-accent-primary-fg) !important;
     transform: translate(2px, 2px) !important;
     box-shadow: var(--df-shadow-hover) !important;
 }}
 
-.stButton > button[kind="primary"]:active:not(:disabled),
-.stFormSubmitButton > button[kind="primary"]:active:not(:disabled) {{
+.stButton button[kind="primary"]:hover:not(:disabled) p,
+.stButton button[kind="primary"]:hover:not(:disabled) span,
+.stFormSubmitButton button[kind="primary"]:hover:not(:disabled) p,
+.stFormSubmitButton button[kind="primary"]:hover:not(:disabled) span {{
+    color: var(--df-accent-primary-fg) !important;
+}}
+
+.stButton button[kind="primary"]:active:not(:disabled),
+.stFormSubmitButton button[kind="primary"]:active:not(:disabled) {{
     transform: translate(4px, 4px) !important;
     box-shadow: none !important;
-}}
-
-.stButton > button[kind="secondary"],
-.stFormSubmitButton > button[kind="secondary"] {{
-    background-color: var(--df-surface) !important;
-    color: var(--df-text) !important;
-    border: 2px solid var(--df-border) !important;
-}}
-
-.stButton > button[kind="secondary"] p,
-.stButton > button[kind="secondary"] span,
-.stFormSubmitButton > button[kind="secondary"] p,
-.stFormSubmitButton > button[kind="secondary"] span {{
-    color: var(--df-text) !important;
-}}
-
-.stButton > button[kind="secondary"]:hover:not(:disabled),
-.stFormSubmitButton > button[kind="secondary"]:hover:not(:disabled) {{
-    border-color: var(--df-link-accent) !important;
-    color: var(--df-link-accent) !important;
-}}
-
-.stButton > button[kind="secondary"]:hover:not(:disabled) p,
-.stButton > button[kind="secondary"]:hover:not(:disabled) span,
-.stFormSubmitButton > button[kind="secondary"]:hover:not(:disabled) p,
-.stFormSubmitButton > button[kind="secondary"]:hover:not(:disabled) span {{
-    color: var(--df-link-accent) !important;
 }}
 
 /* Inputs, Placeholders, Textareas, Selectboxes */
@@ -411,22 +443,32 @@ select:focus-visible {{
     box-shadow: var(--df-shadow) !important;
 }}
 
-.st-key-df_btn_ghost .stButton > button {{
+.st-key-df_btn_ghost button {{
     background-color: transparent !important;
     border: none !important;
     color: var(--df-text-secondary) !important;
     box-shadow: none !important;
 }}
 
-.st-key-df_btn_ghost .stButton > button:hover {{
+.st-key-df_btn_ghost button p,
+.st-key-df_btn_ghost button span {{
+    color: var(--df-text-secondary) !important;
+}}
+
+.st-key-df_btn_ghost button:hover:not(:disabled),
+.st-key-df_btn_ghost button:hover:not(:disabled) p,
+.st-key-df_btn_ghost button:hover:not(:disabled) span {{
+    background-color: transparent !important;
     color: var(--df-text) !important;
     text-decoration: underline !important;
 }}
 
-.st-key-df_btn_destructive .stButton > button {{
+.st-key-df_btn_destructive button,
+.st-key-df_btn_destructive button p,
+.st-key-df_btn_destructive button span {{
     background-color: var(--df-error-bg) !important;
     color: var(--df-error) !important;
-    border: 2px solid var(--df-error) !important;
+    border-color: var(--df-error) !important;
     box-shadow: none !important;
 }}
 

@@ -50,6 +50,15 @@ from db import (
 )
 from tts_service import TTSServiceError, synthesize_sync
 from styles import inject_theme
+from supabase_client import (
+    SupabaseError,
+    SupabaseSession,
+    is_supabase_configured,
+    set_supabase_session,
+    sign_in,
+    sign_out,
+    sign_up,
+)
 
 # ---------------------------------------------------------------------------
 # Page setup & Codecademy-style theme
@@ -1604,9 +1613,81 @@ def _build_pages() -> dict[str, st.Page]:
     }
 
 
+def _render_auth_gate() -> bool:
+    """Require Supabase sign-in when Supabase is configured. Returns True if ready."""
+    if not is_supabase_configured():
+        set_supabase_session(None)
+        return True
+
+    session: SupabaseSession | None = st.session_state.get("supabase_session")
+    if session and session.access_token and session.user_id:
+        set_supabase_session(session)
+        return True
+
+    set_supabase_session(None)
+    _, mid, _ = st.columns([1.2, 1.8, 1.2])
+    with mid:
+        st.markdown(
+            '<div style="text-align:center;margin:2rem 0 1.2rem 0;">'
+            '<span class="df-badge df-badge-yellow">DE</span>'
+            '<h1 class="df-headline" style="margin:0.6rem 0 0.25rem 0;">DeutschFlow</h1>'
+            '<p style="opacity:0.78;margin:0;">Sign in to sync your vocabulary, sentences, and progress.</p>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        tab_in, tab_up = st.tabs(["Sign In", "Create Account"])
+
+        with tab_in:
+            with st.form("df_login_form"):
+                email = st.text_input("Email", placeholder="you@example.com")
+                password = st.text_input("Password", type="password")
+                submitted = st.form_submit_button("Sign In", type="primary", use_container_width=True)
+            if submitted:
+                if not email.strip() or not password:
+                    st.error("Please enter both email and password.")
+                else:
+                    try:
+                        new_session = sign_in(email, password)
+                        st.session_state["supabase_session"] = new_session
+                        set_supabase_session(new_session)
+                        st.rerun()
+                    except SupabaseError as exc:
+                        st.error(f"Sign in failed: {exc}")
+
+        with tab_up:
+            with st.form("df_signup_form"):
+                new_email = st.text_input("Email", placeholder="you@example.com", key="signup_email")
+                new_password = st.text_input("Password (min 6 chars)", type="password", key="signup_pw")
+                confirm_pw = st.text_input("Confirm Password", type="password", key="signup_pw2")
+                created = st.form_submit_button("Create Account", type="primary", use_container_width=True)
+            if created:
+                if not new_email.strip() or len(new_password) < 6:
+                    st.error("Enter a valid email and a password of at least 6 characters.")
+                elif new_password != confirm_pw:
+                    st.error("Passwords do not match.")
+                else:
+                    try:
+                        new_session, msg = sign_up(new_email, new_password)
+                        if new_session:
+                            st.session_state["supabase_session"] = new_session
+                            set_supabase_session(new_session)
+                            st.rerun()
+                        else:
+                            st.success(msg)
+                    except SupabaseError as exc:
+                        st.error(f"Sign up failed: {exc}")
+    return False
+
+
 def main() -> None:
-    init_db()
     _init_session_state()
+    cur_theme = st.session_state.get("df_theme", "dark")
+    inject_theme(cur_theme)
+
+    if not _render_auth_gate():
+        return
+
+    init_db()
 
     pages = _build_pages()
     pending = st.session_state.get("pending_nav")
@@ -1617,13 +1698,16 @@ def main() -> None:
             st.switch_page(pages[alias])
 
     _apply_pending_navigation()
-    cur_theme = st.session_state.get("df_theme", "dark")
-    inject_theme(cur_theme)
 
     pg = st.navigation(list(pages.values()), position="top")
 
     with st.container(key="brand_bar"):
-        b_left, b_right = st.columns([5, 1.4])
+        supa_session: SupabaseSession | None = st.session_state.get("supabase_session")
+        if supa_session:
+            b_left, b_theme, b_out = st.columns([4.4, 1.2, 1.2])
+        else:
+            b_left, b_theme = st.columns([5, 1.4])
+            b_out = None
         with b_left:
             st.markdown(
                 '<div style="display:flex;align-items:center;gap:10px;">'
@@ -1632,12 +1716,19 @@ def main() -> None:
                 '</div>',
                 unsafe_allow_html=True,
             )
-        with b_right:
+        with b_theme:
             next_theme = "light" if cur_theme == "dark" else "dark"
             btn_lbl = "Light Mode" if next_theme == "light" else "Dark Mode"
             if st.button(btn_lbl, key="top_theme_toggle", use_container_width=True):
                 st.session_state["df_theme"] = next_theme
                 st.rerun()
+        if b_out is not None and supa_session is not None:
+            with b_out:
+                if st.button("Sign Out", key="top_sign_out", use_container_width=True):
+                    sign_out(supa_session.access_token)
+                    st.session_state["supabase_session"] = None
+                    set_supabase_session(None)
+                    st.rerun()
 
     if not _resolve_gemini_key() and not _resolve_groq_key() and pg.title != "Settings":
         st.info("Add a Groq or Gemini API key in **Settings** to enable AI translation exercises and feedback.")

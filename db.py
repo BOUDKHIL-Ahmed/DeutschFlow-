@@ -10,6 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+import supabase_db
+from supabase_client import is_supabase_configured
+
 DEFAULT_DB_PATH = Path(
     os.getenv("DEUTSCHFLOW_DB_PATH") or (Path(__file__).resolve().parent / "deutschflow.db")
 )
@@ -123,8 +126,14 @@ def get_connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connec
         conn.close()
 
 
+def _use_supabase(db_path: Path | str | None) -> bool:
+    return db_path is None and is_supabase_configured()
+
+
 def init_db(db_path: Path | str | None = None) -> None:
     """Create tables and indexes if they do not exist, and run safe migrations."""
+    if _use_supabase(db_path):
+        return
     with get_connection(db_path) as conn:
         if str(db_path or DEFAULT_DB_PATH) != ":memory:":
             conn.execute("PRAGMA journal_mode = WAL;")
@@ -183,6 +192,8 @@ def add_vocabulary(
     db_path: Path | str | None = None,
 ) -> int:
     """Insert a vocabulary entry and return its new ID."""
+    if _use_supabase(db_path):
+        return supabase_db.add_vocabulary(german, english, grammar_info, level, notes)
     german_clean = german.strip()
     english_clean = english.strip()
     if not german_clean or not english_clean:
@@ -206,6 +217,8 @@ def list_vocabulary(
     db_path: Path | str | None = None,
 ) -> list[dict]:
     """Return vocabulary entries filtered by search text and CEFR level."""
+    if _use_supabase(db_path):
+        return supabase_db.list_vocabulary(search=search, level=level)
     clauses: list[str] = []
     params: list[str] = []
 
@@ -235,6 +248,8 @@ def list_vocabulary(
 
 def get_vocabulary(vocab_id: int, db_path: Path | str | None = None) -> dict | None:
     """Fetch a single vocabulary entry by ID."""
+    if _use_supabase(db_path):
+        return supabase_db.get_vocabulary(vocab_id)
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
@@ -257,6 +272,8 @@ def update_vocabulary(
     db_path: Path | str | None = None,
 ) -> bool:
     """Update an existing vocabulary entry. Returns True if a row was updated."""
+    if _use_supabase(db_path):
+        return supabase_db.update_vocabulary(vocab_id, german, english, grammar_info, level, notes)
     german_clean = german.strip()
     english_clean = english.strip()
     if not german_clean or not english_clean:
@@ -282,6 +299,8 @@ def update_vocabulary(
 
 def delete_vocabulary(vocab_id: int, db_path: Path | str | None = None) -> bool:
     """Delete a vocabulary entry and its cascaded sentences/attempts."""
+    if _use_supabase(db_path):
+        return supabase_db.delete_vocabulary(vocab_id)
     with get_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM vocabulary WHERE id = ?", (vocab_id,))
         return cursor.rowcount > 0
@@ -301,6 +320,10 @@ def create_sentence(
     db_path: Path | str | None = None,
 ) -> int:
     """Store a generated English challenge sentence linked to a vocabulary item."""
+    if _use_supabase(db_path):
+        return supabase_db.create_sentence(
+            vocab_id, english_prompt, reference_german, level, context_tag, structure_tag
+        )
     valid_level = _validate_level(level)
     with get_connection(db_path) as conn:
         cursor = conn.execute(
@@ -324,6 +347,8 @@ def create_sentence(
 
 def get_sentence(sentence_id: int, db_path: Path | str | None = None) -> dict | None:
     """Fetch a sentence joined with its target vocabulary metadata."""
+    if _use_supabase(db_path):
+        return supabase_db.get_sentence(sentence_id)
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
@@ -360,6 +385,8 @@ def get_recent_sentences_for_vocab(
     db_path: Path | str | None = None,
 ) -> list[dict]:
     """Return recent prompts/tags for a vocabulary item to avoid repetition."""
+    if _use_supabase(db_path):
+        return supabase_db.get_recent_sentences_for_vocab(vocab_id, limit=limit)
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
@@ -380,6 +407,8 @@ def set_sentence_favorite(
     db_path: Path | str | None = None,
 ) -> bool:
     """Mark or unmark a sentence as a favorite."""
+    if _use_supabase(db_path):
+        return supabase_db.set_sentence_favorite(sentence_id, is_favorite)
     with get_connection(db_path) as conn:
         cursor = conn.execute(
             "UPDATE sentences SET is_favorite = ? WHERE id = ?",
@@ -394,6 +423,8 @@ def list_favorite_sentences(
     db_path: Path | str | None = None,
 ) -> list[dict]:
     """List favorited sentences with vocabulary info and latest attempt details."""
+    if _use_supabase(db_path):
+        return supabase_db.list_favorite_sentences(search=search, level=level)
     clauses = ["s.is_favorite = 1"]
     params: list[str] = []
 
@@ -479,6 +510,22 @@ def save_attempt(
     db_path: Path | str | None = None,
 ) -> int:
     """Persist a user translation attempt and structured AI evaluation."""
+    if _use_supabase(db_path):
+        return supabase_db.save_attempt(
+            sentence_id,
+            user_translation,
+            verdict,
+            grammar_correct,
+            semantic_accurate,
+            grammar_summary,
+            semantic_summary,
+            score,
+            corrected_german,
+            grammar_feedback,
+            word_order_feedback,
+            natural_expressions,
+            alternatives,
+        )
     if verdict not in VALID_VERDICTS:
         raise ValueError(f"Verdict must be one of {VALID_VERDICTS}, got {verdict!r}")
     bounded_score = max(0, min(100, int(score)))
@@ -519,6 +566,8 @@ def list_attempts_for_sentence(
     db_path: Path | str | None = None,
 ) -> list[dict]:
     """Return all recorded attempts for a sentence, newest first."""
+    if _use_supabase(db_path):
+        return supabase_db.list_attempts_for_sentence(sentence_id)
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
@@ -541,6 +590,8 @@ def get_latest_attempt_for_sentence(
     db_path: Path | str | None = None,
 ) -> dict | None:
     """Return the most recent attempt for a sentence, if any."""
+    if _use_supabase(db_path):
+        return supabase_db.get_latest_attempt_for_sentence(sentence_id)
     attempts = list_attempts_for_sentence(sentence_id, db_path=db_path)
     return attempts[0] if attempts else None
 
@@ -650,6 +701,10 @@ def upsert_vocab_link(
     db_path: Path | str | None = None,
 ) -> int:
     """Create or update an undirected link between two vocabulary items."""
+    if _use_supabase(db_path):
+        return supabase_db.upsert_vocab_link(
+            source_vocab_id, target_vocab_id, relation_type, reason, strength, is_auto
+        )
     if source_vocab_id == target_vocab_id:
         raise ValueError("Cannot link a vocabulary word to itself.")
     a, b = (min(source_vocab_id, target_vocab_id), max(source_vocab_id, target_vocab_id))
@@ -691,6 +746,8 @@ def upsert_vocab_link(
 
 def delete_vocab_link(link_id: int, db_path: Path | str | None = None) -> bool:
     """Delete a vocabulary link by id."""
+    if _use_supabase(db_path):
+        return supabase_db.delete_vocab_link(link_id)
     with get_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM vocab_links WHERE id = ?", (link_id,))
         return cursor.rowcount > 0
@@ -698,6 +755,8 @@ def delete_vocab_link(link_id: int, db_path: Path | str | None = None) -> bool:
 
 def get_vocab_graph(level: str = "All", db_path: Path | str | None = None) -> dict:
     """Return nodes and edges for the Obsidian-style vocabulary knowledge graph."""
+    if _use_supabase(db_path):
+        return supabase_db.get_vocab_graph(level=level)
     nodes = list_vocabulary(level=level, db_path=db_path)
     node_ids = {n["id"] for n in nodes}
 
@@ -746,16 +805,19 @@ def recognize_local_vocab_links(db_path: Path | str | None = None) -> int:
     if len(vocab_items) < 2:
         return 0
 
-    with get_connection(db_path) as conn:
-        sentence_rows = conn.execute(
-            "SELECT vocab_id, reference_german, context_tag FROM sentences"
-        ).fetchall()
+    if _use_supabase(db_path):
+        sentences_by_vocab = supabase_db.get_sentence_contexts_by_vocab()
+    else:
+        with get_connection(db_path) as conn:
+            sentence_rows = conn.execute(
+                "SELECT vocab_id, reference_german, context_tag FROM sentences"
+            ).fetchall()
 
-    sentences_by_vocab: dict[int, list[str]] = {}
-    for row in sentence_rows:
-        sentences_by_vocab.setdefault(int(row["vocab_id"]), []).append(
-            f"{row['reference_german']} {row['context_tag']}".lower()
-        )
+        sentences_by_vocab: dict[int, list[str]] = {}
+        for row in sentence_rows:
+            sentences_by_vocab.setdefault(int(row["vocab_id"]), []).append(
+                f"{row['reference_german']} {row['context_tag']}".lower()
+            )
 
     features: dict[int, dict] = {}
     for item in vocab_items:
@@ -877,6 +939,10 @@ def add_personal_sentence(
     db_path: Path | str | None = None,
 ) -> int:
     """Insert a personal German sentence, preventing duplicate entries."""
+    if _use_supabase(db_path):
+        return supabase_db.add_personal_sentence(
+            german_text, english_translation, source_type, source_url, level, notes, is_favorite
+        )
     german_clean = " ".join(german_text.strip().split())
     if not german_clean:
         raise ValueError("German sentence is required.")
@@ -917,6 +983,8 @@ def get_personal_sentence(
     db_path: Path | str | None = None,
 ) -> dict | None:
     """Fetch a single personal sentence by ID."""
+    if _use_supabase(db_path):
+        return supabase_db.get_personal_sentence(sentence_id)
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
@@ -939,6 +1007,14 @@ def list_personal_sentences(
     db_path: Path | str | None = None,
 ) -> list[dict]:
     """List personal sentences filtered by search, level, source, favorite status, and sort order."""
+    if _use_supabase(db_path):
+        return supabase_db.list_personal_sentences(
+            search=search,
+            level=level,
+            source_type=source_type,
+            favorites_only=favorites_only,
+            sort_order=sort_order,
+        )
     clauses: list[str] = []
     params: list[str] = []
 
@@ -988,6 +1064,17 @@ def update_personal_sentence(
     db_path: Path | str | None = None,
 ) -> bool:
     """Update an existing personal sentence. Returns True if a row was updated."""
+    if _use_supabase(db_path):
+        return supabase_db.update_personal_sentence(
+            sentence_id,
+            german_text,
+            english_translation,
+            source_type,
+            source_url,
+            level,
+            notes,
+            is_favorite,
+        )
     german_clean = " ".join(german_text.strip().split())
     if not german_clean:
         raise ValueError("German sentence is required.")
@@ -1060,6 +1147,8 @@ def set_personal_sentence_favorite(
     db_path: Path | str | None = None,
 ) -> bool:
     """Mark or unmark a personal sentence as a favorite."""
+    if _use_supabase(db_path):
+        return supabase_db.set_personal_sentence_favorite(sentence_id, is_favorite)
     with get_connection(db_path) as conn:
         cursor = conn.execute(
             """
@@ -1077,6 +1166,8 @@ def mark_personal_sentence_reviewed(
     db_path: Path | str | None = None,
 ) -> bool:
     """Update last_reviewed_at timestamp when a user practices a personal sentence."""
+    if _use_supabase(db_path):
+        return supabase_db.mark_personal_sentence_reviewed(sentence_id)
     with get_connection(db_path) as conn:
         cursor = conn.execute(
             """
@@ -1094,6 +1185,8 @@ def delete_personal_sentence(
     db_path: Path | str | None = None,
 ) -> bool:
     """Delete a personal sentence by ID."""
+    if _use_supabase(db_path):
+        return supabase_db.delete_personal_sentence(sentence_id)
     with get_connection(db_path) as conn:
         cursor = conn.execute("DELETE FROM personal_sentences WHERE id = ?", (sentence_id,))
         return cursor.rowcount > 0
@@ -1108,6 +1201,8 @@ def get_learning_stats(
     db_path: Path | str | None = None,
 ) -> dict:
     """Compute real educational statistics for the Dashboard and Progress views."""
+    if _use_supabase(db_path):
+        return supabase_db.get_learning_stats(daily_goal=daily_goal)
     goal = max(1, int(daily_goal))
     with get_connection(db_path) as conn:
         vocab_total = int(conn.execute("SELECT COUNT(*) FROM vocabulary").fetchone()[0])
